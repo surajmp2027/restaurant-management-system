@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Websone Restaurant Software
 
 Multi-tenant restaurant operations software built with React, TypeScript, Tailwind CSS, Node.js, Express, MongoDB, Mongoose and Socket.IO.
@@ -21,3 +22,7 @@ For browser push, set VAPID keys in `server/.env`, set `VITE_VAPID_PUBLIC_KEY` i
 ## Tenant and security
 
 Restaurant-owned data is scoped by `restaurantId`. Platform and hotel tokens use separate scopes; protected hotel API requests derive tenant identity from a verified JWT, verify active staff membership, and check a revocation version. Platform accounts are not hotel staff. Public QR routes use random opaque table codes, never sequential MongoDB IDs; customer Socket.IO clients join only the scanned table room. Helmet, CORS allowlisting, JWT authentication and rate limits are enabled. Production deployment still needs email verification and reset delivery, audit logging, a defined CSRF policy, HTTPS, managed secrets, and a configured payment provider.
+=======
+# restaurant-management-system
+A web-based restaurant management system that allows customers to browse digital menus, scan QR codes to place orders, and enables restaurant staff to manage orders, tables, billing, and kitchen operations efficiently through a centralized platform.
+>>>>>>> b8ac911cf114a3d75501f54dbffc1ff3097cd2e4
