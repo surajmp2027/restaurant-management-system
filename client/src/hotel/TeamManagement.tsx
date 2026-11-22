@@ -1,0 +1,119 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Bell, Check, Clock3, KeyRound, Plus, RefreshCw, Shield, UserRound, UserRoundX, X } from 'lucide-react';
+import { io } from 'socket.io-client';
+import { API_BASE_URL, apiFetch } from '../api';
+import { enablePushNotifications } from '../push';
+
+type StaffAccount = { id: string; name: string; email: string; role: string; active: boolean; lastLoginAt?: string; createdAt?: string };
+type GuestCall = { _id: string; label: string; floor: string; seats: number; callAt?: string };
+type CashRequest = { _id: string; orderNumber: string; total: number; tableId?: { label?: string }; updatedAt?: string };
+
+function currentRole() {
+  try {
+    const token = localStorage.getItem('websone-token') || '';
+    const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(encoded)).role as string;
+  } catch { return 'staff'; }
+}
+
+export default function TeamManagement() {
+  const [staff, setStaff] = useState<StaffAccount[]>([]);
+  const [calls, setCalls] = useState<GuestCall[]>([]);
+  const [cashRequests, setCashRequests] = useState<CashRequest[]>([]);
+  const [showInvite, setShowInvite] = useState(false);
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'staff' });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const actorRole = useMemo(currentRole, []);
+  const token = localStorage.getItem('websone-token') || '';
+  const canAdminister = ['hotel-superadmin', 'hotel-admin', 'admin'].includes(actorRole);
+  const roleOptions = ['hotel-superadmin', 'admin'].includes(actorRole)
+    ? ['hotel-admin', 'manager', 'staff', 'kitchen']
+    : actorRole === 'hotel-admin' ? ['manager', 'staff', 'kitchen'] : ['staff', 'kitchen'];
+
+  const load = async () => {
+    if (!token) { setLoading(false); return; }
+    setLoading(true);
+    try {
+      const [team, requests, cash] = await Promise.all([
+        canAdminister ? apiFetch<{ staff: StaffAccount[] }>('/auth/staff', { token }) : Promise.resolve({ staff: [] as StaffAccount[] }),
+        apiFetch<{ calls: GuestCall[] }>('/orders/calls', { token }),
+        apiFetch<{ requests: CashRequest[] }>('/payments/cash-requests', { token }),
+      ]);
+      setStaff(team.staff);
+      setCalls(requests.calls);
+      setCashRequests(cash.requests);
+      setError('');
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Could not load team details.'); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => {
+    void load();
+    if (!token) return;
+    const socket = io(API_BASE_URL.replace(/\/api\/?$/, ''), { auth: { token }, transports: ['websocket', 'polling'] });
+    socket.on('table:help', (call: { tableId: string; label: string; callAt?: string }) => {
+      setCalls((current) => current.some((entry) => entry._id === call.tableId) ? current : [{ _id: call.tableId, label: call.label, floor: 'Main dining room', seats: 0, callAt: call.callAt }, ...current]);
+    });
+    socket.on('table:call-updated', (call: { tableId: string; status: string }) => {
+      if (call.status === 'resolved') setCalls((current) => current.filter((entry) => entry._id !== call.tableId));
+    });
+    socket.on('cash:request', () => void load());
+    socket.on('billing:settled', (event: { orderId: string }) => setCashRequests((current) => current.filter((request) => request._id !== event.orderId)));
+    return () => { socket.disconnect(); };
+  }, []);
+
+  const invite = async () => {
+    try {
+      await apiFetch('/auth/staff', { method: 'POST', token, body: form });
+      setForm({ name: '', email: '', password: '', role: roleOptions[0] || 'staff' });
+      setShowInvite(false);
+      setNotice('Staff account created');
+      await load();
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Account could not be created.'); }
+  };
+  const changeActive = async (person: StaffAccount) => {
+    try {
+      await apiFetch(`/auth/staff/${person.id}`, { method: 'PATCH', token, body: { active: !person.active } });
+      setNotice(`${person.name} ${person.active ? 'deactivated' : 'reactivated'}`);
+      await load();
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Account could not be updated.'); }
+  };
+  const resetPassword = async (person: StaffAccount) => {
+    const password = window.prompt(`New password for ${person.name} (10+ characters)`);
+    if (!password) return;
+    try {
+      await apiFetch(`/auth/staff/${person.id}/reset-password`, { method: 'POST', token, body: { password } });
+      setNotice('Password reset and active sessions revoked');
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Password could not be reset.'); }
+  };
+  const resolveCall = async (call: GuestCall) => {
+    try {
+      await apiFetch(`/orders/calls/${call._id}`, { method: 'PATCH', token, body: { status: 'resolved' } });
+      setCalls((current) => current.filter((entry) => entry._id !== call._id));
+      setNotice(`${call.label} marked assisted`);
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Call could not be resolved.'); }
+  };
+  const confirmCash = async (request: CashRequest) => {
+    try {
+      await apiFetch(`/payments/cash-requests/${request._id}/confirm`, { method: 'POST', token, body: {} });
+      setCashRequests((current) => current.filter((item) => item._id !== request._id));
+      setNotice(`${request.orderNumber} cash payment recorded`);
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Cash payment could not be recorded.'); }
+  };
+  const enableAlerts = async () => {
+    try { await enablePushNotifications('/auth/push-subscriptions', token); setPushEnabled(true); setNotice('Staff order alerts enabled'); }
+    catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Could not enable alerts.'); }
+  };
+
+  return <div className="space-y-5"><header className="flex flex-wrap items-end justify-between gap-3"><div><p className="mb-1 text-[9px] font-bold tracking-[.16em] text-moss">PEOPLE & SERVICE</p><h1 className="m-0 font-display text-3xl font-extrabold">Team & guest requests</h1><p className="mb-0 mt-1 text-sm text-ink/55">Control access and respond to table calls from one place.</p></div><div className="flex gap-2"><button onClick={() => void load()} className="grid h-10 w-10 place-items-center rounded-lg border border-ink/10 bg-white" aria-label="Refresh team"><RefreshCw size={16} /></button>{canAdminister && <button onClick={() => { setError(''); setShowInvite(true); }} className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white"><Plus size={16} />Add teammate</button>}</div></header>
+    <button onClick={() => void enableAlerts()} className="flex items-center gap-2 rounded-lg border border-ink/10 bg-white px-3 py-2 text-[10px] font-bold text-ink/65"><Bell size={14} />{pushEnabled ? 'Alerts enabled' : 'Enable push alerts'}</button>
+    {error && <div role="alert" className="rounded-lg bg-orange-50 p-3 text-xs text-coral">{error}</div>}
+    {notice && <div role="status" className="rounded-lg bg-leaf p-3 text-xs font-semibold text-moss">{notice}</div>}
+    <div className="grid gap-4 xl:grid-cols-[1fr_320px]"><section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel"><div className="flex items-center justify-between border-b border-ink/5 p-4"><div><h2 className="m-0 text-sm font-bold">Hotel team</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">{staff.filter((person) => person.active).length} active accounts · roles are enforced by the server</p></div><span className="rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold text-moss">{staff.length} accounts</span></div>{loading ? <p className="p-6 text-xs text-ink/50">Loading hotel team…</p> : <div className="divide-y divide-ink/5">{staff.map((person) => <div key={person.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-paper text-[10px] font-bold">{person.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0 flex-1"><b className="block truncate text-xs">{person.name}</b><small className="block truncate text-[10px] text-ink/50">{person.email}</small></div><span className="rounded-full bg-paper px-2.5 py-1 text-[9px] font-bold capitalize">{person.role.replace(/-/g, ' ')}</span><span className={`hidden text-[9px] font-semibold sm:block ${person.active ? 'text-moss' : 'text-coral'}`}>{person.active ? 'Active' : 'Disabled'}</span>{canAdminister && person.id !== JSON.parse(atob((token.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/')) || '{}').sub && <div className="flex gap-1"><button title="Reset password" aria-label={`Reset ${person.name} password`} onClick={() => void resetPassword(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper"><KeyRound size={15} /></button><button title={person.active ? 'Deactivate' : 'Reactivate'} aria-label={`${person.active ? 'Deactivate' : 'Reactivate'} ${person.name}`} onClick={() => void changeActive(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper">{person.active ? <UserRoundX size={15} /> : <UserRound size={15} />}</button></div>}</div>)}</div>}</section>
+      <aside className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel"><div className="flex items-center justify-between"><div><h2 className="m-0 text-sm font-bold">Table requests</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">Live guest calls for a waiter</p></div><span className="grid h-8 w-8 place-items-center rounded-lg bg-orange-50 text-coral"><Bell size={16} /></span></div><div className="mt-4 space-y-2">{calls.map((call) => <article key={call._id} className="rounded-lg border border-orange-100 bg-orange-50/50 p-3"><div className="flex justify-between"><b className="text-xs">{call.label}</b><Clock3 size={14} className="text-coral" /></div><small className="mt-1 block text-[10px] text-ink/55">{call.floor} · {call.seats} seats · {call.callAt ? `${Math.max(1, Math.floor((Date.now() - new Date(call.callAt).getTime()) / 60000))} min ago` : 'Just now'}</small><button onClick={() => void resolveCall(call)} className="mt-3 flex items-center gap-1 rounded-md bg-ink px-3 py-2 text-[10px] font-bold text-white"><Check size={13} />Mark assisted</button></article>)}{calls.length === 0 && <div className="rounded-lg bg-paper p-5 text-center"><span className="mx-auto grid h-9 w-9 place-items-center rounded-lg bg-leaf text-moss"><Check size={17} /></span><p className="mb-0 mt-2 text-xs font-semibold">No open calls</p><small className="text-[10px] text-ink/50">New table requests appear here live.</small></div>}</div></aside></div>
+    {cashRequests.length > 0 && <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel"><div className="mb-3"><h2 className="m-0 text-sm font-bold">Cash collection requests</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">Confirm only after cash is physically received.</p></div><div className="grid gap-2 sm:grid-cols-2">{cashRequests.map((request) => <div key={request._id} className="flex items-center gap-3 rounded-lg bg-paper p-3"><span className="min-w-0 flex-1"><b className="block text-xs">{request.tableId?.label || 'Table'} · {request.orderNumber}</b><small className="text-[10px] text-ink/50">₹{request.total.toLocaleString('en-IN')}</small></span><button onClick={() => void confirmCash(request)} className="rounded-md bg-ink px-3 py-2 text-[9px] font-bold text-white">Cash received</button></div>)}</div></section>}
+    {showInvite && <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4"><section className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl"><header className="mb-4 flex justify-between"><div><p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">HOTEL ACCESS</p><h2 className="m-0 font-display text-xl font-extrabold">Add teammate</h2></div><button onClick={() => setShowInvite(false)} aria-label="Close"><X size={18} /></button></header><div className="space-y-3"><label className="block text-[10px] font-bold">Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal" /></label><label className="block text-[10px] font-bold">Work email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal" /></label><label className="block text-[10px] font-bold">Temporary password<input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="10+ characters" className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal" /></label><label className="block text-[10px] font-bold">Access role<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs">{roleOptions.map((role) => <option value={role} key={role}>{role.replace(/-/g, ' ')}</option>)}</select></label></div><p className="my-3 flex items-center gap-2 text-[9px] text-ink/50"><Shield size={13} />This account only sees this hotel workspace.</p><button onClick={() => void invite()} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white"><Plus size={15} />Create account</button></section></div>}
+  </div>;
+}

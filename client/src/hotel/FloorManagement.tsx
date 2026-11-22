@@ -1,0 +1,527 @@
+import { useEffect, useMemo, useState } from "react";
+import { Check, Grid2X2, Plus, Users, X } from "lucide-react";
+import { apiFetch } from "../api";
+import { useLanguage } from "../i18n";
+
+export type FloorTable = {
+  id: number;
+  apiId?: string;
+  label: string;
+  seats: number;
+  floor: string;
+  state: "Available" | "Seated" | "Needs help" | "Ready";
+  positionX: number;
+  positionY: number;
+};
+type Draft = {
+  label: string;
+  seats: string;
+  floor: string;
+  state: FloorTable["state"];
+};
+const emptyDraft: Draft = {
+  label: "",
+  seats: "2",
+  floor: "Main dining room",
+  state: "Available",
+};
+const token = () => localStorage.getItem("websone-token") || "";
+
+export default function FloorManagement({
+  tables,
+  onTablesChange,
+  notify,
+}: {
+  tables: FloorTable[];
+  onTablesChange: (updater: (current: FloorTable[]) => FloorTable[]) => void;
+  notify: (message: string) => void;
+}) {
+  const { t } = useLanguage();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [addOpen, setAddOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [activeFloor, setActiveFloor] = useState("");
+  const canEdit = roleCanEdit();
+  const floors = useMemo(
+    () => [...new Set(tables.map((table) => table.floor).filter(Boolean))],
+    [tables],
+  );
+  const floor = activeFloor || floors[0] || "Main dining room";
+  const floorTables = tables.filter((table) => table.floor === floor);
+  const selected = tables.find((table) => table.apiId === selectedId) || null;
+
+  useEffect(() => {
+    if (!selected) return;
+    setDraft({
+      label: selected.label,
+      seats: String(selected.seats),
+      floor: selected.floor,
+      state: selected.state,
+    });
+  }, [
+    selectedId,
+    selected?.label,
+    selected?.seats,
+    selected?.floor,
+    selected?.state,
+  ]);
+
+  const saveTable = async () => {
+    if (!selected?.apiId) return;
+    setSaving(true);
+    setError("");
+    try {
+      const result = await apiFetch<{ table: Record<string, unknown> }>(
+        `/tables/${selected.apiId}`,
+        {
+          method: "PATCH",
+          token: token(),
+          body: {
+            label: draft.label.trim(),
+            seats: Number(draft.seats),
+            floor: draft.floor.trim(),
+            status: toApiStatus(draft.state),
+          },
+        },
+      );
+      const updated = mapTable(result.table);
+      onTablesChange((current) =>
+        current.map((table) =>
+          table.apiId === updated.apiId ? updated : table,
+        ),
+      );
+      setSelectedId(updated.apiId || null);
+      notify(`${updated.label} floor details saved`);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Table details could not be saved.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addTable = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const result = await apiFetch<{ table: Record<string, unknown> }>(
+        "/tables",
+        {
+          method: "POST",
+          token: token(),
+          body: {
+            label: draft.label.trim(),
+            seats: Number(draft.seats),
+            floor: draft.floor.trim(),
+          },
+        },
+      );
+      const created = mapTable(result.table);
+      onTablesChange((current) => [...current, created]);
+      setActiveFloor(created.floor);
+      setSelectedId(created.apiId || null);
+      setAddOpen(false);
+      setDraft(emptyDraft);
+      notify(`${created.label} added to the floor`);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Table could not be created.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moveTable = async (
+    event: React.DragEvent<HTMLButtonElement>,
+    table: FloorTable,
+  ) => {
+    if (!canEdit || !table.apiId) return;
+    const canvas = event.currentTarget.parentElement;
+    const bounds = canvas?.getBoundingClientRect();
+    if (!bounds || !bounds.width || !bounds.height) return;
+    const positionX = Math.max(
+      4,
+      Math.min(
+        92,
+        Math.round(((event.clientX - bounds.left) / bounds.width) * 100),
+      ),
+    );
+    const positionY = Math.max(
+      5,
+      Math.min(
+        82,
+        Math.round(((event.clientY - bounds.top) / bounds.height) * 100),
+      ),
+    );
+    try {
+      const result = await apiFetch<{ table: Record<string, unknown> }>(
+        `/tables/${table.apiId}`,
+        { method: "PATCH", token: token(), body: { positionX, positionY } },
+      );
+      const updated = mapTable(result.table);
+      onTablesChange((current) =>
+        current.map((entry) =>
+          entry.apiId === updated.apiId ? updated : entry,
+        ),
+      );
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Table position could not be saved.",
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="mb-1 text-[9px] font-bold tracking-[.16em] text-moss">
+            GUEST EXPERIENCE
+          </p>
+          <h1 className="m-0 font-display text-3xl font-extrabold">
+            {t("floor.title")}
+          </h1>
+          <p className="mb-0 mt-1 text-sm text-ink/55">
+            Edit this hotel’s tables, room sections and live status.
+          </p>
+        </div>
+        {canEdit && (
+          <button
+            onClick={() => {
+              setError("");
+              setDraft({ ...emptyDraft, floor });
+              setAddOpen(true);
+            }}
+            className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white"
+          >
+            <Plus size={16} />
+            {t("floor.add")}
+          </button>
+        )}
+      </header>
+      {error && (
+        <p
+          role="alert"
+          className="rounded-lg bg-orange-50 p-3 text-xs text-coral"
+        >
+          {error}
+        </p>
+      )}
+      {!tables.length ? (
+        <section className="rounded-xl border border-ink/5 bg-white p-10 text-center shadow-panel">
+          <span className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-leaf text-moss">
+            <Grid2X2 size={20} />
+          </span>
+          <h2 className="mb-1 mt-4 font-display text-xl font-extrabold">
+            {t("floor.noTables")}
+          </h2>
+          <p className="mx-auto max-w-sm text-xs leading-5 text-ink/55">
+            Create the hotel’s floors and tables to build its live service map
+            and QR codes.
+          </p>
+          {canEdit && (
+            <button
+              onClick={() => setAddOpen(true)}
+              className="mt-3 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white"
+            >
+              Add first table
+            </button>
+          )}
+        </section>
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
+          <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-3 text-[10px] font-semibold">
+                {(
+                  [
+                    "Seated",
+                    "Available",
+                    "Needs help",
+                    "Ready",
+                  ] as FloorTable["state"][]
+                ).map((state) => (
+                  <span key={state} className="flex items-center gap-1.5">
+                    <i className={`h-2 w-2 rounded-full ${dot(state)}`} />
+                    {state}
+                  </span>
+                ))}
+              </div>
+              <select
+                aria-label="Floor section"
+                value={floor}
+                onChange={(event) => setActiveFloor(event.target.value)}
+                className="rounded-md border border-ink/10 bg-white px-3 py-2 text-xs font-semibold"
+              >
+                {floors.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+            <div
+              onDragOver={(event) => event.preventDefault()}
+              className="relative min-h-[440px] overflow-hidden rounded-lg border border-dashed border-ink/15 bg-[linear-gradient(#18332f08_1px,transparent_1px),linear-gradient(90deg,#18332f08_1px,transparent_1px)] bg-[size:32px_32px] sm:min-h-[520px]"
+            >
+              <span className="absolute left-3 top-3 text-[8px] font-bold tracking-[.16em] text-ink/35">
+                {floor.toUpperCase()}
+              </span>
+              {floorTables.map((table, index) => (
+                <button
+                  key={table.apiId || table.id}
+                  draggable={canEdit}
+                  onClick={() => setSelectedId(table.apiId || null)}
+                  onDragEnd={(event) => void moveTable(event, table)}
+                  style={{
+                    left: `${table.positionX || 10 + (index % 4) * 22}%`,
+                    top: `${table.positionY || 14 + Math.floor(index / 4) * 28}%`,
+                  }}
+                  className={`absolute flex min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-2 px-2 text-center shadow-sm ${color(table.state)} ${selectedId === table.apiId ? "ring-2 ring-moss ring-offset-2" : ""}`}
+                  aria-label={`${table.label}, ${table.seats} seats, ${table.state}`}
+                >
+                  <b className="text-[11px]">{table.label}</b>
+                  <span className="mt-0.5 flex items-center gap-1 text-[8px]">
+                    <Users size={10} />
+                    {table.seats}
+                  </span>
+                  {table.state === "Needs help" && (
+                    <i className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-coral" />
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+          <aside className="rounded-xl border border-ink/5 bg-white p-5 shadow-panel">
+            {selected ? (
+              <>
+                <div className="flex items-start justify-between">
+                  <div>
+                    <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">
+                      TABLE SETTINGS
+                    </p>
+                    <h2 className="m-0 text-base font-bold">
+                      {selected.label}
+                    </h2>
+                  </div>
+                  <button
+                    onClick={() => setSelectedId(null)}
+                    aria-label="Close"
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
+                {canEdit ? (
+                  <div className="mt-5 space-y-3">
+                    <Field
+                      label="Table label"
+                      value={draft.label}
+                      onChange={(value) => setDraft({ ...draft, label: value })}
+                    />
+                    <Field
+                      label={t("floor.seats")}
+                      type="number"
+                      value={draft.seats}
+                      onChange={(value) => setDraft({ ...draft, seats: value })}
+                    />
+                    <Field
+                      label={t("floor.section")}
+                      value={draft.floor}
+                      onChange={(value) => setDraft({ ...draft, floor: value })}
+                    />
+                    <label className="block text-[10px] font-bold">
+                      {t("floor.status")}
+                      <select
+                        value={draft.state}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            state: event.target.value as FloorTable["state"],
+                          })
+                        }
+                        className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs"
+                      >
+                        <option>Available</option>
+                        <option>Seated</option>
+                        <option>Needs help</option>
+                        <option>Ready</option>
+                      </select>
+                    </label>
+                    <button
+                      disabled={saving}
+                      onClick={() => void saveTable()}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      <Check size={15} />
+                      {saving ? "Saving…" : t("floor.save")}
+                    </button>
+                    <p className="m-0 text-[9px] text-ink/45">
+                      Drag the table on the map to save its position.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-5 space-y-3 text-xs">
+                    <p className="flex justify-between">
+                      <span className="text-ink/50">{t("floor.seats")}</span>
+                      <b>{selected.seats}</b>
+                    </p>
+                    <p className="flex justify-between">
+                      <span className="text-ink/50">{t("floor.section")}</span>
+                      <b>{selected.floor}</b>
+                    </p>
+                    <p className="flex justify-between">
+                      <span className="text-ink/50">{t("floor.status")}</span>
+                      <b>{selected.state}</b>
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex min-h-48 flex-col justify-center">
+                <span className="grid h-10 w-10 place-items-center rounded-lg bg-leaf text-moss">
+                  <Grid2X2 size={18} />
+                </span>
+                <h2 className="mb-1 mt-3 text-sm font-bold">Select a table</h2>
+                <p className="m-0 text-xs leading-5 text-ink/55">
+                  View guest status or update its layout and floor assignment.
+                </p>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+      {addOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-sm rounded-xl bg-white p-5 shadow-2xl">
+            <header className="mb-4 flex items-start justify-between">
+              <div>
+                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">
+                  FLOOR SETUP
+                </p>
+                <h2 className="m-0 font-display text-xl font-extrabold">
+                  Add hotel table
+                </h2>
+              </div>
+              <button onClick={() => setAddOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </header>
+            <div className="space-y-3">
+              <Field
+                label="Table label"
+                value={draft.label}
+                onChange={(value) => setDraft({ ...draft, label: value })}
+              />
+              <Field
+                label="Seats"
+                type="number"
+                value={draft.seats}
+                onChange={(value) => setDraft({ ...draft, seats: value })}
+              />
+              <Field
+                label="Floor / section"
+                value={draft.floor}
+                onChange={(value) => setDraft({ ...draft, floor: value })}
+              />
+            </div>
+            <button
+              disabled={saving}
+              onClick={() => void addTable()}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <Plus size={15} />
+              {saving ? "Creating…" : "Create table & QR"}
+            </button>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  type = "text",
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+}) {
+  return (
+    <label className="block text-[10px] font-bold">
+      {label}
+      <input
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
+      />
+    </label>
+  );
+}
+
+function roleCanEdit() {
+  try {
+    const token = localStorage.getItem("websone-token") || "";
+    const role = JSON.parse(
+      atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
+    ).role;
+    return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(
+      role,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function mapTable(table: Record<string, unknown>): FloorTable {
+  const statusMap: Record<string, FloorTable["state"]> = {
+    available: "Available",
+    seated: "Seated",
+    "needs-help": "Needs help",
+    ready: "Ready",
+  };
+  return {
+    id: Number(String(table.label).match(/\d+/)?.[0] || 0),
+    apiId: String(table._id || ""),
+    label: String(table.label || "Table"),
+    seats: Number(table.seats || 2),
+    floor: String(table.floor || "Main dining room"),
+    state: statusMap[String(table.status)] || "Available",
+    positionX: Number(table.positionX || 0),
+    positionY: Number(table.positionY || 0),
+  };
+}
+
+function toApiStatus(state: FloorTable["state"]) {
+  return state === "Needs help" ? "needs-help" : state.toLowerCase();
+}
+function dot(state: FloorTable["state"]) {
+  return state === "Seated"
+    ? "bg-moss"
+    : state === "Needs help"
+      ? "bg-coral"
+      : state === "Ready"
+        ? "bg-citrus"
+        : "bg-ink/20";
+}
+function color(state: FloorTable["state"]) {
+  return state === "Seated"
+    ? "border-moss/20 bg-leaf/80 text-moss"
+    : state === "Needs help"
+      ? "border-coral/30 bg-orange-50 text-coral"
+      : state === "Ready"
+        ? "border-citrus bg-lime-50 text-ink"
+        : "border-ink/10 bg-white text-ink/55";
+}
