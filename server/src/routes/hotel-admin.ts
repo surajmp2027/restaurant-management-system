@@ -1,0 +1,498 @@
+import { networkInterfaces } from 'node:os';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import bcrypt from 'bcryptjs';
+import multer from 'multer';
+import { fileTypeFromBuffer } from 'file-type';
+import type { Staff } from '@prisma/client';
+import type { Server as SocketServer } from 'socket.io';
+import { prisma } from '../lib/prisma.js';
+import { asyncRoute } from '../lib/async-route.js';
+import { recordAudit } from '../lib/audit.js';
+import { storePushSubscription } from '../lib/push.js';
+import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
+import { restaurantRoom } from '../realtime/socket.js';
+
+const router = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+const allowedRoles = ['hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff', 'kitchen'];
+
+router.get('/auth/staff', asyncRoute(async (req, res) => {
+  const staff = await prisma.staff.findMany({
+    where: { restaurantId: req.auth!.restaurantId },
+    select: { id: true, name: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true },
+    orderBy: [{ role: 'asc' }, { name: 'asc' }],
+  });
+  return res.json({ staff: withMongoIds(staff) });
+}));
+
+router.post('/auth/staff', asyncRoute(async (req, res) => {
+  const { name, email, password, role = 'staff' } = req.body;
+  if (!name || !email || !password || String(password).length < 10 || !allowedRoles.includes(role)) {
+    return res.status(400).json({ error: 'Name, email, valid role and a password of at least 10 characters are required.' });
+  }
+  if (!canManageRole(req.auth!.role, role)) {
+    return res.status(403).json({
+      error: `Your role (${req.auth!.role}) cannot create ${role} accounts. Sign in as hotel-superadmin or hotel-admin.`,
+    });
+  }
+  const staff = await prisma.staff.create({
+    data: {
+      restaurantId: req.auth!.restaurantId,
+      name: String(name).trim().slice(0, 100),
+      email: String(email).toLowerCase().trim(),
+      role,
+      passwordHash: await bcrypt.hash(String(password), 12),
+    },
+  });
+
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'staff.created',
+    targetType: 'Staff',
+    targetId: staff.id,
+    details: `Created ${staff.email} with role ${staff.role}`,
+  });
+
+  return res.status(201).json({ staff: publicStaff(staff) });
+}));
+
+router.patch('/auth/staff/:id', asyncRoute(async (req, res) => {
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Staff account not found in this hotel.' });
+  const staff = await prisma.staff.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+  });
+  if (!staff) return res.status(404).json({ error: 'Staff account not found in this hotel.' });
+  if (staff.id === req.auth!.id) return res.status(400).json({ error: 'Use profile settings to change your own account.' });
+  if (!canManageRole(req.auth!.role, staff.role) || (req.body.role && !canManageRole(req.auth!.role, req.body.role))) {
+    return res.status(403).json({ error: 'Your role cannot modify this account.' });
+  }
+
+  const updated = await prisma.staff.update({
+    where: { id: staff.id },
+    data: {
+      ...(req.body.name !== undefined ? { name: String(req.body.name).trim().slice(0, 100) } : {}),
+      ...(req.body.role !== undefined ? { role: String(req.body.role) } : {}),
+      ...(req.body.active !== undefined ? { active: Boolean(req.body.active) } : {}),
+      tokenVersion: { increment: 1 },
+    },
+  });
+
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'staff.updated',
+    targetType: 'Staff',
+    targetId: updated.id,
+    details: `Updated ${updated.email}: role=${updated.role}, active=${updated.active}`,
+  });
+
+  return res.json({ staff: publicStaff(updated) });
+}));
+
+router.post('/auth/staff/:id/reset-password', asyncRoute(async (req, res) => {
+  const password = String(req.body.password || '');
+  if (password.length < 10) return res.status(400).json({ error: 'New password must be at least 10 characters.' });
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Staff account not found in this hotel.' });
+
+  const staff = await prisma.staff.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+  });
+  if (!staff) return res.status(404).json({ error: 'Staff account not found in this hotel.' });
+  if (!canManageRole(req.auth!.role, staff.role)) return res.status(403).json({ error: 'Your role cannot reset this account.' });
+
+  await prisma.staff.update({
+    where: { id: staff.id },
+    data: { passwordHash: await bcrypt.hash(password, 12), tokenVersion: { increment: 1 } },
+  });
+
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'staff.password_reset',
+    targetType: 'Staff',
+    targetId: staff.id,
+    details: `Reset password for ${staff.email}`,
+  });
+
+  return res.json({ ok: true, message: 'Password reset. Existing sessions have been revoked.' });
+}));
+
+router.get('/auth/profile', asyncRoute(async (req, res) => {
+  const staff = await prisma.staff.findFirst({
+    where: { id: req.auth!.id, restaurantId: req.auth!.restaurantId },
+    select: { id: true, name: true, email: true, role: true, avatarUrl: true, preferredLanguage: true, createdAt: true },
+  });
+  return res.json({ staff: staff ? withMongoId(staff) : null });
+}));
+
+router.patch('/auth/profile', asyncRoute(async (req, res) => {
+  const update: { name?: string; preferredLanguage?: string } = {};
+  if (req.body.name !== undefined) update.name = String(req.body.name).trim().slice(0, 100);
+  if (req.body.preferredLanguage !== undefined) {
+    if (!['en', 'hi', 'kn'].includes(req.body.preferredLanguage)) {
+      return res.status(400).json({ error: 'Language must be en, hi, or kn.' });
+    }
+    update.preferredLanguage = req.body.preferredLanguage;
+  }
+  const existing = await prisma.staff.findFirst({
+    where: { id: req.auth!.id, restaurantId: req.auth!.restaurantId },
+    select: { id: true },
+  });
+  if (!existing) return res.status(404).json({ error: 'Profile not found.' });
+
+  const staff = await prisma.staff.update({
+    where: { id: existing.id },
+    data: update,
+    select: { id: true, name: true, email: true, role: true, avatarUrl: true, preferredLanguage: true },
+  });
+  return res.json({ staff: withMongoId(staff) });
+}));
+
+router.get('/network-info', (_req, res) => {
+  const nets = networkInterfaces();
+  const ips: string[] = [];
+  for (const entries of Object.values(nets)) {
+    for (const info of entries || []) {
+      if (info.family === 'IPv4' && !info.internal) ips.push(info.address);
+    }
+  }
+  return res.json({ ips });
+});
+
+router.get('/audit-logs', requireHotelManagement, asyncRoute(async (req, res) => {
+  const logs = await prisma.auditLog.findMany({
+    where: { restaurantId: req.auth!.restaurantId },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+  });
+  return res.json({ logs: withMongoIds(logs) });
+}));
+
+router.get('/search', asyncRoute(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ results: [] });
+
+  const restaurantId = req.auth!.restaurantId;
+  const contains = { contains: q, mode: 'insensitive' as const };
+
+  const [tables, orders, menuItems, ingredients, staff, waitlist] = await Promise.all([
+    prisma.table.findMany({
+      where: { restaurantId, OR: [{ label: contains }, { floor: contains }, { status: contains }] },
+      take: 6,
+      select: { id: true, label: true, floor: true, seats: true, status: true },
+    }),
+    prisma.order.findMany({
+      where: { restaurantId, OR: [{ orderNumber: contains }, { guestName: contains }, { status: contains }] },
+      take: 6,
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, orderNumber: true, guestName: true, status: true, total: true, table: { select: { label: true } } },
+    }),
+    prisma.menuItem.findMany({
+      where: { restaurantId, OR: [{ name: contains }, { category: contains }, { station: contains }] },
+      take: 6,
+      select: { id: true, name: true, category: true, price: true, isAvailable: true },
+    }),
+    prisma.ingredient.findMany({
+      where: { restaurantId, name: contains },
+      take: 6,
+      select: { id: true, name: true, stock: true, unit: true },
+    }),
+    prisma.staff.findMany({
+      where: { restaurantId, OR: [{ name: contains }, { email: contains }, { role: contains }] },
+      take: 6,
+      select: { id: true, name: true, email: true, role: true },
+    }),
+    prisma.waitlistEntry.findMany({
+      where: { restaurantId, status: { in: ['waiting', 'notified'] }, OR: [{ guestName: contains }, { phone: contains }] },
+      take: 5,
+      select: { id: true, guestName: true, partySize: true, status: true },
+    }),
+  ]);
+
+  const results = [
+    ...tables.map((t) => ({ id: t.id, category: 'Tables', title: t.label, subtitle: `${t.floor} · ${t.seats} seats`, badge: t.status, view: 'Floor' })),
+    ...orders.map((o) => ({ id: o.id, category: 'Orders', title: o.orderNumber, subtitle: `${o.table?.label || 'Table'} · ${o.guestName} · ₹${o.total}`, badge: o.status, view: 'Orders' })),
+    ...menuItems.map((m) => ({ id: m.id, category: 'Menu', title: m.name, subtitle: `${m.category} · ₹${m.price}`, badge: m.isAvailable ? 'Available' : 'Sold out', view: 'Menu' })),
+    ...ingredients.map((i) => ({ id: i.id, category: 'Inventory', title: i.name, subtitle: `${i.stock} ${i.unit} in stock`, badge: 'Ingredient', view: 'Inventory' })),
+    ...staff.map((s) => ({ id: s.id, category: 'Team', title: s.name, subtitle: `${s.email} · ${s.role}`, badge: s.role, view: 'Team' })),
+    ...waitlist.map((w) => ({ id: w.id, category: 'Waitlist', title: w.guestName, subtitle: `Party of ${w.partySize}`, badge: w.status, view: 'Floor' })),
+  ];
+
+  return res.json({ results });
+}));
+
+router.get('/orders/calls', asyncRoute(async (req, res) => {
+  const tables = await prisma.table.findMany({
+    where: { restaurantId: req.auth!.restaurantId, status: 'needs-help' },
+    select: { id: true, label: true, floor: true, seats: true, callAt: true },
+    orderBy: { callAt: 'asc' },
+  });
+  return res.json({ calls: withMongoIds(tables) });
+}));
+
+router.patch('/orders/calls/:id', asyncRoute(async (req, res) => {
+  if (!['acknowledged', 'resolved'].includes(req.body.status)) {
+    return res.status(400).json({ error: 'Call status must be acknowledged or resolved.' });
+  }
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Open table request not found.' });
+
+  const existing = await prisma.table.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId, status: 'needs-help' },
+  });
+  if (!existing) return res.status(404).json({ error: 'Open table request not found.' });
+
+  const status = req.body.status === 'resolved' ? 'seated' : 'needs-help';
+  const table = await prisma.table.update({
+    where: { id: existing.id },
+    data: { status },
+    select: { id: true, label: true, status: true, callAt: true },
+  });
+  (req.app.get('io') as SocketServer)
+    .to(restaurantRoom(req.auth!.restaurantId))
+    .emit('table:call-updated', { tableId: table.id, label: table.label, status: req.body.status });
+  return res.json({ table: withMongoId(table) });
+}));
+
+router.post('/menu/:id/image', asyncRoute(async (req, res, next) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Manager access required.' });
+  }
+  upload.single('image')(req, res, (error) => {
+    if (error) return next(error);
+    return saveMenuImage(req, res, next);
+  });
+}));
+
+async function saveMenuImage(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Choose an image file.' });
+    const detected = await fileTypeFromBuffer(req.file.buffer);
+    if (!detected || !['image/jpeg', 'image/png', 'image/webp'].includes(detected.mime)) {
+      return res.status(415).json({ error: 'Only JPEG, PNG and WebP images are allowed.' });
+    }
+    const id = param(req.params.id);
+    if (!isValidObjectId(id)) return res.status(404).json({ error: 'Menu item not found in this hotel.' });
+    const item = await prisma.menuItem.findFirst({
+      where: { id, restaurantId: req.auth!.restaurantId },
+      select: { id: true },
+    });
+    if (!item) return res.status(404).json({ error: 'Menu item not found in this hotel.' });
+
+    const imageUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
+    const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { imageUrl } });
+    const io = req.app.get('io') as SocketServer;
+    io.to(restaurantRoom(req.auth!.restaurantId)).emit('menu:updated', withMongoId(updated));
+    io.emit('menu:updated', { restaurantId: req.auth!.restaurantId, item: withMongoId(updated) });
+    return res.json({ imageUrl });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+router.post('/auth/push-subscriptions', asyncRoute(async (req, res) => {
+  const subscription = req.body.subscription;
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    return res.status(400).json({ error: 'A valid browser push subscription is required.' });
+  }
+  await storePushSubscription(req.auth!.restaurantId, subscription, { staffId: req.auth!.id });
+  return res.status(201).json({ ok: true });
+}));
+
+router.delete('/auth/push-subscriptions', asyncRoute(async (req, res) => {
+  const endpoint = String(req.body.endpoint || '');
+  await prisma.pushSubscription.deleteMany({
+    where: { restaurantId: req.auth!.restaurantId, staffId: req.auth!.id, endpoint },
+  });
+  return res.json({ ok: true });
+}));
+
+router.get('/reports/daily', requireHotelManagement, asyncRoute(async (req, res) => {
+  const day = parseDate(req.query.date) || new Date();
+  const from = new Date(day);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(from);
+  to.setDate(to.getDate() + 1);
+  return res.json(await reportForRange(req.auth!.restaurantId, from, to));
+}));
+
+router.get('/reports/range', requireHotelManagement, asyncRoute(async (req, res) => {
+  const from = parseDate(req.query.from);
+  const through = parseDate(req.query.to);
+  if (!from || !through || through < from) {
+    return res.status(400).json({ error: 'Provide a valid inclusive from/to date range.' });
+  }
+  const fromStart = new Date(from);
+  fromStart.setHours(0, 0, 0, 0);
+  const toExclusive = new Date(through);
+  toExclusive.setHours(0, 0, 0, 0);
+  toExclusive.setDate(toExclusive.getDate() + 1);
+  if ((toExclusive.getTime() - fromStart.getTime()) / 86400000 > 366) {
+    return res.status(400).json({ error: 'Date range cannot exceed 366 days.' });
+  }
+  return res.json(await reportForRange(req.auth!.restaurantId, fromStart, toExclusive));
+}));
+
+router.get('/reports/z-report', requireHotelManagement, asyncRoute(async (req, res) => {
+  const day = parseDate(req.query.date) || new Date();
+  const from = new Date(day);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(from);
+  to.setDate(to.getDate() + 1);
+
+  const orders = await prisma.order.findMany({
+    where: { restaurantId: req.auth!.restaurantId, createdAt: { gte: from, lt: to } },
+    select: { subtotal: true, tax: true, tip: true, total: true, status: true, paymentStatus: true, paymentMethod: true },
+  });
+
+  const z = {
+    date: from.toISOString().slice(0, 10),
+    totalOrders: 0,
+    cancelledOrders: 0,
+    grossSales: 0,
+    netSales: 0,
+    taxTotal: 0,
+    tipTotal: 0,
+    cashTotal: 0,
+    onlineTotal: 0,
+    unpaidTotal: 0,
+  };
+
+  for (const o of orders) {
+    if (o.status === 'cancelled') {
+      z.cancelledOrders += 1;
+      continue;
+    }
+    z.totalOrders += 1;
+    z.grossSales += o.total;
+    z.netSales += o.subtotal;
+    z.taxTotal += o.tax;
+    z.tipTotal += o.tip;
+    if (o.paymentStatus === 'paid') {
+      if (o.paymentMethod === 'cash') z.cashTotal += o.total;
+      else z.onlineTotal += o.total;
+    } else {
+      z.unpaidTotal += o.total;
+    }
+  }
+
+  return res.json({ zReport: z });
+}));
+
+function canManageRole(actorRole: string, targetRole: string) {
+  if (['hotel-superadmin', 'admin'].includes(actorRole)) return ['hotel-admin', 'manager', 'staff', 'kitchen'].includes(targetRole);
+  if (actorRole === 'hotel-admin') return ['manager', 'staff', 'kitchen'].includes(targetRole);
+  if (actorRole === 'manager') return ['staff', 'kitchen'].includes(targetRole);
+  return false;
+}
+
+function requireHotelManagement(req: Request, res: Response, next: NextFunction) {
+  return ['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)
+    ? next()
+    : res.status(403).json({ error: 'Manager access is required for financial reports.' });
+}
+
+function publicStaff(staff: Pick<Staff, 'id' | 'name' | 'email' | 'role' | 'active' | 'lastLoginAt' | 'createdAt'>) {
+  return {
+    _id: staff.id,
+    id: staff.id,
+    name: staff.name,
+    email: staff.email,
+    role: staff.role,
+    active: staff.active,
+    lastLoginAt: staff.lastLoginAt,
+    createdAt: staff.createdAt,
+  };
+}
+
+function parseDate(value: unknown) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return null;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+async function reportForRange(restaurantId: string, from: Date, to: Date) {
+  const [orders, menuItems, ingredients] = await Promise.all([
+    prisma.order.findMany({
+      where: { restaurantId, createdAt: { gte: from, lt: to }, status: { not: 'cancelled' } },
+      select: { total: true, tip: true, paymentStatus: true, items: true, createdAt: true, updatedAt: true, servedAt: true },
+    }),
+    prisma.menuItem.findMany({
+      where: { restaurantId },
+      select: { id: true, name: true, recipe: true },
+    }),
+    prisma.ingredient.findMany({
+      where: { restaurantId },
+      select: { id: true, costPerUnit: true },
+    }),
+  ]);
+
+  const costByIngredient = new Map(ingredients.map((i) => [i.id, i.costPerUnit]));
+  const recipeCostByName = new Map<string, number>();
+  for (const m of menuItems) {
+    const unitCost = (m.recipe || []).reduce(
+      (sum, r) => sum + (costByIngredient.get(r.ingredientId) || 0) * r.quantity,
+      0,
+    );
+    recipeCostByName.set(m.name, unitCost);
+  }
+
+  const summary = { orders: orders.length, gross: 0, tips: 0, settled: 0, unpaid: 0, avgTurnoverMinutes: 0 };
+  const itemMap = new Map<string, { _id: string; quantity: number; sales: number; cost: number; profit: number }>();
+  const settlementMap = new Map<string, { _id: string; amount: number; count: number }>();
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, sales: 0 }));
+
+  let turnoverSum = 0;
+  let turnoverCount = 0;
+
+  for (const order of orders) {
+    summary.gross += order.total;
+    summary.tips += order.tip;
+    const h = order.createdAt.getHours();
+    hourly[h].orders += 1;
+    hourly[h].sales += order.total;
+
+    if (order.servedAt) {
+      turnoverSum += Math.max(1, Math.round((order.servedAt.getTime() - order.createdAt.getTime()) / 60000));
+      turnoverCount += 1;
+    }
+
+    if (order.paymentStatus === 'paid') {
+      summary.settled += order.total;
+      const dayKey = order.updatedAt.toISOString().slice(0, 10);
+      const dayEntry = settlementMap.get(dayKey) || { _id: dayKey, amount: 0, count: 0 };
+      dayEntry.amount += order.total;
+      dayEntry.count += 1;
+      settlementMap.set(dayKey, dayEntry);
+    } else {
+      summary.unpaid += order.total;
+    }
+
+    for (const item of order.items) {
+      const entry = itemMap.get(item.name) || { _id: item.name, quantity: 0, sales: 0, cost: 0, profit: 0 };
+      const lineSales = item.quantity * item.unitPrice;
+      const lineCost = (recipeCostByName.get(item.name) || 0) * item.quantity;
+      entry.quantity += item.quantity;
+      entry.sales += lineSales;
+      entry.cost += lineCost;
+      entry.profit = entry.sales - entry.cost;
+      itemMap.set(item.name, entry);
+    }
+  }
+
+  summary.avgTurnoverMinutes = turnoverCount ? Math.round(turnoverSum / turnoverCount) : 0;
+  const popularItems = [...itemMap.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 20);
+  const settlements = [...settlementMap.values()].sort((a, b) => a._id.localeCompare(b._id));
+  return { from, to, summary, popularItems, settlements, peakHours: hourly };
+}
+
+export default router;

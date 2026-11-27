@@ -7,15 +7,19 @@ import {
   ChevronRight,
   CircleDollarSign,
   LogOut,
+  Moon,
   Plus,
   Search,
   ShieldCheck,
+  Sun,
   UserRound,
   X,
 } from "lucide-react";
 import { apiDownload, apiFetch, apiRequest } from "../api";
 import { useLanguage } from "../i18n";
 import ProfileSettings from "../account/ProfileSettings";
+import PasswordInput from "../components/PasswordInput";
+import { useTheme } from "../theme";
 
 type Hotel = {
   _id: string;
@@ -55,6 +59,7 @@ const formatMoney = (value: number) =>
 
 export default function PlatformApp() {
   const { setLanguage } = useLanguage();
+  const { theme, toggleTheme } = useTheme();
   const [token, setToken] = useState(
     () => localStorage.getItem(tokenKey) || "",
   );
@@ -191,10 +196,10 @@ export default function PlatformApp() {
           href="/platform"
         >
           <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#d8ed75] font-display text-lg font-extrabold text-[#18332f]">
-            w
+            s
           </span>
           <span className="font-display text-lg font-extrabold">
-            websone <i className="font-medium text-white/55">platform</i>
+            suraj <i className="font-medium text-white/55">platform</i>
           </span>
         </a>
         <div className="mt-12 rounded-xl border border-white/10 bg-white/5 p-3">
@@ -243,7 +248,7 @@ export default function PlatformApp() {
       <main className="min-w-0 flex-1">
         <header className="flex h-[68px] items-center justify-between border-b border-[#18332f]/10 bg-white px-5 sm:px-8">
           <div>
-            <span className="text-xs text-[#18332f]/45">Websone Labs</span>
+            <span className="text-xs text-[#18332f]/45">Suraj Labs</span>
             <ChevronRight size={13} className="mx-2 inline text-[#18332f]/30" />
             <b className="text-xs">Platform overview</b>
           </div>
@@ -251,6 +256,13 @@ export default function PlatformApp() {
             <span className="hidden rounded-full bg-[#dcefe5] px-3 py-1.5 text-[10px] font-bold text-[#285d50] sm:inline">
               SUPERADMIN
             </span>
+            <button
+              aria-label="Toggle dark mode"
+              onClick={toggleTheme}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-[#18332f]/10"
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             <button aria-label="Profile settings" onClick={() => setProfileOpen(true)} className="grid h-9 w-9 place-items-center rounded-lg border border-[#18332f]/10"><UserRound size={16} /></button>
             <button
               onClick={() => setShowOnboard(true)}
@@ -280,7 +292,7 @@ export default function PlatformApp() {
                 apiDownload(
                   "/platform/export/hotels.xlsx",
                   token,
-                  "websone-hotel-revenue.xlsx",
+                  "suraj-hotel-revenue.xlsx",
                 ).catch((downloadError) => setError(downloadError.message))
               }
               className="flex items-center gap-2 rounded-lg border border-[#18332f]/15 bg-white px-3 py-2.5 text-xs font-bold"
@@ -540,9 +552,9 @@ function PlatformLogin({
           href="/platform"
         >
           <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#d8ed75] text-[#18332f]">
-            w
+            s
           </span>
-          websone <span className="font-medium text-white/55">platform</span>
+          suraj <span className="font-medium text-white/55">platform</span>
         </a>
         <div className="max-w-lg py-16">
           <span className="text-[10px] font-bold tracking-[.2em] text-[#d8ed75]">
@@ -559,7 +571,7 @@ function PlatformLogin({
           </p>
         </div>
         <small className="text-[10px] text-white/35">
-          Restricted platform access · Websone Labs
+          Restricted platform access · Suraj Labs
         </small>
       </section>
       <section className="grid place-items-center p-6">
@@ -586,12 +598,11 @@ function PlatformLogin({
           </label>
           <label className="mb-5 block text-xs font-bold">
             Password
-            <input
+            <PasswordInput
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              type="password"
+              onChange={setPassword}
               autoComplete="current-password"
-              className="mt-2 w-full rounded-lg border border-[#18332f]/15 bg-white p-3 text-sm font-normal"
+              className="mt-2 w-full rounded-lg border border-[#18332f]/15 bg-white p-3 pr-10 text-sm font-normal"
             />
           </label>
           {error && (
@@ -639,8 +650,8 @@ function OnboardHotel({
     phone: "",
     city: "",
     country: "India",
-    plan: "Starter",
-    monthlyAmount: "4999",
+    plan: "30-Day Free Trial",
+    monthlyAmount: "0",
     hotelAdminName: "",
     hotelAdminEmail: "",
     hotelAdminPassword: "",
@@ -693,8 +704,8 @@ function OnboardHotel({
               Provision hotel workspace
             </h2>
             <p className="mb-0 mt-1 text-xs text-[#18332f]/55">
-              Creates the hotel account, first hotel superadmin and a due
-              subscription invoice.
+              Creates the hotel account and first hotel superadmin on a free
+              30-day trial (₹0, no invoice created).
             </p>
           </div>
           <button onClick={close} aria-label="Close">
@@ -721,11 +732,16 @@ function OnboardHotel({
             "hotelAdminEmail",
             "admin@hotel.com",
           )}
-          {field(
-            "Temporary password (10+ characters)",
-            "hotelAdminPassword",
-            "Set a temporary password",
-          )}
+          <label className="block text-[10px] font-bold">
+            Temporary password (10+ characters)
+            <PasswordInput
+              required
+              value={form.hotelAdminPassword}
+              onChange={(value) => set("hotelAdminPassword", value)}
+              placeholder="Set a temporary password"
+              className="mt-1.5 w-full rounded-lg border border-[#18332f]/15 px-3 py-2.5 pr-10 text-xs font-normal"
+            />
+          </label>
         </div>
         {error && (
           <p

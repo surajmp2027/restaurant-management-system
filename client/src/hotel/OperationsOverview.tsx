@@ -3,7 +3,7 @@ import { useLanguage } from '../i18n';
 
 type Order = { id: string; table: string; items: string; amount: number; status: string; minutes: number };
 type Table = { id: number; apiId?: string; seats: number; state: 'Available' | 'Seated' | 'Needs help' | 'Ready' };
-type View = 'Overview' | 'Floor' | 'Kitchen' | 'Orders' | 'Menu' | 'Billing' | 'Team' | 'Reports';
+type View = 'Overview' | 'Floor' | 'Kitchen' | 'Orders' | 'Menu' | 'Inventory' | 'Billing' | 'Team' | 'Reports';
 
 export default function OperationsOverview({ orders, tables, setView }: { orders: Order[]; tables: Table[]; setView: (view: View) => void }) {
   const { t } = useLanguage();

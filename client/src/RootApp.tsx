@@ -2,9 +2,16 @@ import PlatformApp from './platform/PlatformApp';
 import GuestApp from './guest/GuestApp';
 import { Workspace } from './App';
 import { LanguageProvider } from './i18n';
+import { ThemeProvider } from './theme';
 
 export default function RootApp() {
-  return <LanguageProvider><RoutedApp /></LanguageProvider>;
+  return (
+    <ThemeProvider>
+      <LanguageProvider>
+        <RoutedApp />
+      </LanguageProvider>
+    </ThemeProvider>
+  );
 }
 
 function RoutedApp() {

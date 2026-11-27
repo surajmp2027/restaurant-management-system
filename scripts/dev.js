@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 
 const processes = [
   spawn(process.execPath, ['../node_modules/vite/bin/vite.js', '--host', '0.0.0.0'], { cwd: 'client', stdio: 'inherit' }),
-  spawn(process.execPath, ['--watch', 'src/index.js'], { cwd: 'server', stdio: 'inherit' }),
+  spawn(process.execPath, ['../node_modules/tsx/dist/cli.mjs', 'watch', 'src/index.ts'], { cwd: 'server', stdio: 'inherit' }),
 ];
 
 let stopping = false;

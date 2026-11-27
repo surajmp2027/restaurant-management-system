@@ -11,10 +11,12 @@ import {
   Flame,
   Grid2X2,
   LayoutDashboard,
+  Moon,
+  Package,
   Plus,
   Search,
   ShoppingBag,
-  Sparkles,
+  Sun,
   Utensils,
   Users,
   X,
@@ -29,10 +31,13 @@ import TableQrCodes from "./hotel/TableQrCodes";
 import MenuManagement from "./hotel/MenuManagement";
 import HotelBilling from "./hotel/HotelBilling";
 import OperationsOverview from "./hotel/OperationsOverview";
+import InventoryManagement from "./hotel/InventoryManagement";
 import GuestApp from "./guest/GuestApp";
+import PasswordInput from "./components/PasswordInput";
 import FloorManagement, { type FloorTable } from "./hotel/FloorManagement";
 import ProfileSettings from "./account/ProfileSettings";
 import { useLanguage, type MessageKey } from "./i18n";
+import { useTheme } from "./theme";
 
 type View =
   | "Overview"
@@ -40,6 +45,7 @@ type View =
   | "Kitchen"
   | "Orders"
   | "Menu"
+  | "Inventory"
   | "Billing"
   | "Team"
   | "Reports";
@@ -51,9 +57,30 @@ type Order = {
   items: string;
   amount: number;
   status: OrderStatus;
+  station?: string;
   minutes: number;
 };
 type Table = FloorTable;
+
+const viewRoutes: Record<View, string> = {
+  Overview: "/overview",
+  Floor: "/floor",
+  Kitchen: "/kitchen",
+  Orders: "/orders",
+  Menu: "/menu",
+  Inventory: "/inventory",
+  Billing: "/billing",
+  Team: "/team",
+  Reports: "/reports",
+};
+
+function viewFromPath(pathname: string): View {
+  const clean = pathname.toLowerCase().replace(/\/+$/, "");
+  const match = (Object.entries(viewRoutes) as [View, string][]).find(
+    ([, route]) => clean === route || clean.startsWith(`${route}/`),
+  );
+  return match ? match[0] : "Overview";
+}
 
 const navigation: { name: View; icon: typeof LayoutDashboard; key: MessageKey }[] = [
   { name: "Overview", icon: LayoutDashboard, key: "nav.overview" },
@@ -61,6 +88,7 @@ const navigation: { name: View; icon: typeof LayoutDashboard; key: MessageKey }[
   { name: "Kitchen", icon: Flame, key: "nav.kitchen" },
   { name: "Orders", icon: ShoppingBag, key: "nav.orders" },
   { name: "Menu", icon: Utensils, key: "nav.menu" },
+  { name: "Inventory", icon: Package, key: "nav.menu" },
   { name: "Billing", icon: CreditCard, key: "nav.billing" },
   { name: "Team", icon: Users, key: "nav.team" },
   { name: "Reports", icon: BarChart3, key: "nav.reports" },
@@ -94,14 +122,15 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
       : String(payload.itemsSummary || "QR order"),
     amount: Number(payload.total || payload.amount || 0),
     status: statusMap[status] || "New",
+    station: String(payload.station || "hot-line"),
     minutes: payload.createdAt
       ? Math.max(
-          0,
-          Math.floor(
-            (Date.now() - new Date(String(payload.createdAt)).getTime()) /
-              60000,
-          ),
-        )
+        0,
+        Math.floor(
+          (Date.now() - new Date(String(payload.createdAt)).getTime()) /
+          60000,
+        ),
+      )
       : 0,
   };
 }
@@ -146,20 +175,86 @@ export default function App() {
 
 export function Workspace() {
   const { t, setLanguage } = useLanguage();
-  const [view, setView] = useState<View>("Overview");
+  const { theme, toggleTheme } = useTheme();
+  const [view, setViewState] = useState<View>(() => viewFromPath(window.location.pathname));
+  const setView = (next: View) => {
+    setViewState(next);
+    const targetPath = viewRoutes[next];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, "", targetPath);
+    }
+  };
+  useEffect(() => {
+    const onPopState = () => setViewState(viewFromPath(window.location.pathname));
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchQuery("");
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   const [orders, setOrders] = useState<Order[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
   const [notice, setNotice] = useState("");
-  const [showLogin, setShowLogin] = useState(
-    !localStorage.getItem("websone-token") ||
-      window.location.pathname === "/workspace",
-  );
+  const [token, setToken] = useState(() => localStorage.getItem("websone-token") || "");
+  const [sessionReady, setSessionReady] = useState(() => !localStorage.getItem("websone-token"));
   const [showQrs, setShowQrs] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<{ id: string; category: string; title: string; subtitle: string; badge: string; view: View }[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string }[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [authRefresh, setAuthRefresh] = useState(0);
+  const [restaurant, setRestaurant] = useState<{ name: string; slug: string } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{ name: string; role: string } | null>(null);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!searchOpen || !q || !token) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      apiFetch<{ results: { id: string; category: string; title: string; subtitle: string; badge: string; view: View }[] }>(
+        `/search?q=${encodeURIComponent(q)}`,
+        { token },
+      )
+        .then((res) => setSearchResults(res.results || []))
+        .catch(() => setSearchResults([]))
+        .finally(() => setSearching(false));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, searchOpen, token]);
   const notify = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2600);
+  };
+  const pushAlert = (text: string) => {
+    setNotifications((cur) => [{ id: `${Date.now()}-${Math.random()}`, text, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }, ...cur].slice(0, 20));
+    setUnreadCount((c) => c + 1);
+  };
+  const signOut = () => {
+    localStorage.removeItem("websone-token");
+    setToken("");
+    setProfileOpen(false);
+    setRestaurant(null);
+    setCurrentUser(null);
+    setOrders([]);
+    setTables([]);
   };
   const progress = async (id: string) => {
     const target = orders.find((order) => order.id === id);
@@ -187,22 +282,35 @@ export function Workspace() {
     );
   };
   useEffect(() => {
-    const token = localStorage.getItem("websone-token");
-    if (!token) return;
-    apiFetch<{ user: { preferredLanguage?: "en" | "hi" | "kn" } }>("/session", { token })
-      .then(({ user }) => setLanguage(user.preferredLanguage || "en"))
-      .catch(() => undefined);
-    apiFetch<{ orders: Record<string, unknown>[] }>("/orders", { token })
+    const activeToken = localStorage.getItem("websone-token") || "";
+    if (!activeToken) {
+      setSessionReady(true);
+      return;
+    }
+    setSessionReady(false);
+    apiFetch<{ user: { name: string; role: string; preferredLanguage?: "en" | "hi" | "kn" }; restaurant?: { name: string; slug: string } }>("/session", { token: activeToken })
+      .then(({ user, restaurant: venue }) => {
+        setLanguage(user.preferredLanguage || "en");
+        setCurrentUser({ name: user.name, role: user.role });
+        if (venue) setRestaurant(venue);
+        setSessionReady(true);
+      })
+      .catch(() => {
+        localStorage.removeItem("websone-token");
+        setToken("");
+        setSessionReady(true);
+      });
+    apiFetch<{ orders: Record<string, unknown>[] }>("/orders", { token: activeToken })
       .then(({ orders: loaded }) => setOrders(loaded.map(mapLiveOrder)))
       .catch(() => undefined);
     apiFetch<{
       tables: { _id: string; label: string; seats: number; status: string; floor?: string; positionX?: number; positionY?: number }[];
-    }>("/tables", { token })
+    }>("/tables", { token: activeToken })
       .then(({ tables: loaded }) => setTables(loaded.map(mapLiveTable)))
       .catch(() => undefined);
     const socketOrigin = API_BASE_URL.replace(/\/api\/?$/, "");
     const socket = io(socketOrigin, {
-      auth: { token },
+      auth: { token: activeToken },
       transports: ["websocket", "polling"],
     });
     const mergeOrder = (payload: Record<string, unknown>) => {
@@ -210,13 +318,23 @@ export function Workspace() {
       setOrders((current) =>
         current.some((existing) => existing.id === order.id)
           ? current.map((existing) =>
-              existing.id === order.id ? order : existing,
-            )
+            existing.id === order.id ? order : existing,
+          )
           : [order, ...current],
       );
     };
-    socket.on("order:created", mergeOrder);
+    socket.on("order:created", (payload: Record<string, unknown>) => {
+      const mapped = mapLiveOrder(payload);
+      mergeOrder(payload);
+      playOrderChime();
+      pushAlert(`New order ${mapped.id} from ${mapped.table}`);
+    });
     socket.on("order:updated", mergeOrder);
+    socket.on("inventory:low", (alert: { name?: string; stock?: number; unit?: string }) => {
+      const msg = `Low stock: ${alert.name || "Ingredient"} (${alert.stock ?? 0} ${alert.unit || ""})`;
+      notify(msg);
+      pushAlert(msg);
+    });
     socket.on("table:updated", (payload: Record<string, unknown>) => {
       const table = mapLiveTable(payload as Parameters<typeof mapLiveTable>[0]);
       setTables((current) => current.map((entry) => entry.apiId === table.apiId ? table : entry));
@@ -229,7 +347,9 @@ export function Workspace() {
             table.id === id ? { ...table, state: "Needs help" } : table,
           ),
         );
-      notify(`${call.label || "A table"} requested a waiter`);
+      const msg = `${call.label || "A table"} requested a waiter`;
+      notify(msg);
+      pushAlert(msg);
     });
     socket.on(
       "table:call-updated",
@@ -240,9 +360,9 @@ export function Workspace() {
             current.map((table) =>
               table.id === id
                 ? {
-                    ...table,
-                    state: call.status === "resolved" ? "Seated" : "Needs help",
-                  }
+                  ...table,
+                  state: call.status === "resolved" ? "Seated" : "Needs help",
+                }
                 : table,
             ),
           );
@@ -252,40 +372,61 @@ export function Workspace() {
       socket.disconnect();
     };
   }, [authRefresh]);
-  const closeLogin = () => {
-    setShowLogin(false);
+  const refreshOrders = () => {
+    const activeToken = localStorage.getItem("websone-token") || "";
+    if (!activeToken) return;
+    apiFetch<{ orders: Record<string, unknown>[] }>("/orders", { token: activeToken })
+      .then(({ orders: loaded }) => setOrders(loaded.map(mapLiveOrder)))
+      .catch(() => undefined);
+  };
+  useEffect(() => {
+    if (token && (view === "Orders" || view === "Kitchen" || view === "Overview")) {
+      refreshOrders();
+    }
+  }, [view, token]);
+  const onAuthenticated = () => {
+    setToken(localStorage.getItem("websone-token") || "");
     setAuthRefresh((current) => current + 1);
   };
+  if (!token) {
+    return <WorkspaceLogin onSuccess={onAuthenticated} notify={notify} />;
+  }
+  if (!sessionReady) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-paper text-xs font-semibold text-ink/55">
+        Verifying workspace access…
+      </div>
+    );
+  }
+  const activeKitchenCount = orders.filter((o) => o.status !== "Served").length;
   return (
-    <div className="min-h-screen bg-paper text-ink lg:flex">
-      <aside className="hidden min-h-screen w-[248px] shrink-0 flex-col border-r border-ink/10 bg-white px-4 py-6 lg:flex">
+    <div className="min-h-screen bg-paper text-ink lg:flex lg:h-screen lg:overflow-hidden">
+      <aside className="hidden w-[248px] shrink-0 flex-col border-r border-ink/10 bg-white px-4 py-4 lg:flex lg:h-screen lg:overflow-y-auto">
         <a
-          className="mb-8 flex items-center gap-2 px-2 no-underline"
+          className="mb-5 flex items-center gap-2 px-2 no-underline"
           href="#home"
           onClick={(event) => event.preventDefault()}
         >
           <span className="grid h-8 w-8 place-items-center rounded-xl bg-ink text-citrus">
-            <span className="text-lg font-extrabold">w</span>
+            <span className="text-lg font-extrabold">s</span>
           </span>
           <span className="font-display text-lg font-extrabold tracking-tight text-ink">
-            websone<span className="ml-1 font-medium text-moss">labs</span>
+            suraj<span className="ml-1 font-medium text-moss">labs</span>
           </span>
         </a>
-        <button
-          onClick={() => setShowLogin(true)}
-          className="mb-7 flex items-center gap-3 rounded-xl border border-ink/10 p-3 text-left hover:bg-paper"
+        <div
+          className="mb-4 flex items-center gap-3 rounded-xl border border-ink/10 p-2.5 text-left"
         >
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-citrus font-bold">
-            F
+            {(restaurant?.name || "S").charAt(0).toUpperCase()}
           </span>
           <span className="min-w-0 flex-1">
-            <b className="block text-sm">Fig & Olive</b>
+            <b className="block truncate text-sm">{restaurant?.name || "Your Restaurant"}</b>
             <small className="block truncate text-xs text-ink/50">
-              Indiranagar · Bengaluru
+              {restaurant?.slug || "Workspace"}
             </small>
           </span>
-          <ChevronDown size={16} />
-        </button>
+        </div>
         <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[.15em] text-ink/40">
           Workspace
         </p>
@@ -297,45 +438,28 @@ export function Workspace() {
               className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${view === name ? "bg-ink text-white" : "text-ink/65 hover:bg-paper hover:text-ink"}`}
             >
               <Icon size={18} strokeWidth={1.8} />
-              {t(key)}
-              {name === "Kitchen" && (
+              {name === "Inventory" ? "Inventory" : t(key)}
+              {name === "Kitchen" && activeKitchenCount > 0 && (
                 <span className="ml-auto rounded-full bg-coral px-2 py-0.5 text-[10px] text-white">
-                  6
+                  {activeKitchenCount}
                 </span>
               )}
             </button>
           ))}
         </nav>
-        <p className="mb-2 mt-8 px-3 text-[10px] font-bold uppercase tracking-[.15em] text-ink/40">
-          Manage
-        </p>
-        <button
-          className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-ink/65 hover:bg-paper"
-          onClick={() => notify("Guest rewards opened")}
-        >
-          <Sparkles size={18} />
-          Guest rewards
-        </button>
-        <button
-          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold ${view === "Team" ? "bg-ink text-white" : "text-ink/65 hover:bg-paper"}`}
-          onClick={() => setView("Team")}
-        >
-          <Users size={18} />
-          Team
-        </button>
         <div className="mt-auto rounded-xl bg-leaf/60 p-3">
           <div className="mb-1 flex items-center gap-2 text-sm font-bold">
             <span className="h-2 w-2 rounded-full bg-moss" />
             Need a hand?
           </div>
           <p className="m-0 text-xs leading-5 text-ink/60">
-            Our restaurant support team is right here.
+            Workspace tools, QR links & support.
           </p>
           <button
             className="mt-2 text-xs font-bold text-moss"
-            onClick={() => notify("Support request opened")}
+            onClick={() => setSupportOpen(true)}
           >
-            Contact support →
+            Workspace help →
           </button>
         </div>
         <button
@@ -343,17 +467,17 @@ export function Workspace() {
           className="mt-4 flex items-center gap-3 border-t border-ink/10 pt-4 text-left"
         >
           <span className="grid h-9 w-9 place-items-center rounded-full bg-orange-100 text-xs font-bold">
-            AM
+            {(currentUser?.name || "U").slice(0, 2).toUpperCase()}
           </span>
-          <span className="flex-1">
-            <b className="block text-xs">Account profile</b>
-            <small className="text-[11px] text-ink/50">Language & account</small>
+          <span className="min-w-0 flex-1">
+            <b className="block truncate text-xs">{currentUser?.name || "Account profile"}</b>
+            <small className="block truncate text-[11px] text-ink/50">{currentUser?.role || "Profile & sign out"}</small>
           </span>
           <ChevronDown size={15} />
         </button>
       </aside>
-      <main className="min-w-0 flex-1">
-        <header className="flex h-[68px] items-center justify-between border-b border-ink/10 bg-white px-5 sm:px-8">
+      <main className="min-w-0 flex-1 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto">
+        <header className="sticky top-0 z-20 flex h-[68px] shrink-0 items-center justify-between border-b border-ink/10 bg-white px-5 sm:px-8">
           <div className="flex items-center gap-2 text-sm">
             <span className="text-ink/45">Hotel workspace</span>
             <ChevronRight size={14} className="text-ink/30" />
@@ -365,21 +489,29 @@ export function Workspace() {
               Service running
             </span>
             <button
+              aria-label="Toggle dark mode"
+              onClick={toggleTheme}
+              className="grid h-9 w-9 place-items-center rounded-lg text-ink/60 hover:bg-paper"
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <button
               aria-label="Search"
-              onClick={() => notify("Search is ready")}
+              onClick={() => { setSearchQuery(""); setSearchOpen(true); }}
               className="grid h-9 w-9 place-items-center rounded-lg text-ink/60 hover:bg-paper"
             >
               <Search size={18} />
             </button>
             <button
               aria-label="Notifications"
-              onClick={() => notify("You are all caught up")}
+              onClick={() => { setNotificationsOpen((o) => !o); setUnreadCount(0); }}
               className="relative grid h-9 w-9 place-items-center rounded-lg text-ink/60 hover:bg-paper"
             >
               <Bell size={18} />
-              <i className="absolute right-2 top-2 h-2 w-2 rounded-full bg-coral" />
+              {unreadCount > 0 && <i className="absolute right-2 top-2 h-2 w-2 rounded-full bg-coral" />}
             </button>
             <button
+              aria-label="Account profile"
               onClick={() => setProfileOpen(true)}
               className="grid h-9 w-9 place-items-center rounded-full bg-ink text-xs font-bold text-white"
             >
@@ -387,26 +519,28 @@ export function Workspace() {
             </button>
           </div>
         </header>
-        <div className="mx-auto max-w-[1440px] px-5 py-7 sm:px-8 lg:px-10">
-          <PageHeader
-            view={view}
-            setView={setView}
-            notify={notify}
-            openQrs={() => setShowQrs(true)}
-          />
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-8">
+          {(view === "Overview" || view === "Kitchen" || view === "Orders") && (
+            <PageHeader
+              view={view}
+              setView={setView}
+              openQrs={() => setShowQrs(true)}
+            />
+          )}
           {view === "Overview" && (
             <OperationsOverview orders={orders} tables={tables} setView={setView} />
           )}
           {view === "Floor" && (
-            <FloorManagement tables={tables} onTablesChange={setTables} notify={notify} />
+            <FloorManagement tables={tables} onTablesChange={setTables} notify={notify} openQrs={() => setShowQrs(true)} />
           )}
           {view === "Kitchen" && (
-            <Kitchen orders={orders} progress={progress} />
+            <Kitchen orders={orders} progress={progress} notify={notify} />
           )}
           {view === "Orders" && (
-            <OrderList orders={orders} progress={progress} />
+            <OrderList orders={orders} progress={progress} onRefresh={refreshOrders} />
           )}
           {view === "Menu" && <MenuManager />}
+          {view === "Inventory" && <InventoryManagement />}
           {view === "Billing" && <Billing />}
           {view === "Team" && <TeamManagement />}
           {view === "Reports" && <Reports />}
@@ -421,9 +555,110 @@ export function Workspace() {
           {notice}
         </div>
       )}
-      {showLogin && <WorkspaceLogin close={closeLogin} notify={notify} />}
-      {profileOpen && <ProfileSettings scope="hotel" close={() => setProfileOpen(false)} />}
-      {showQrs && <TableQrCodes close={() => setShowQrs(false)} />}
+      {profileOpen && (
+        <ProfileSettings
+          scope="hotel"
+          workspaceLabel={restaurant?.slug}
+          onSignOut={signOut}
+          close={() => setProfileOpen(false)}
+        />
+      )}
+      {showQrs && <TableQrCodes restaurantName={restaurant?.name} close={() => setShowQrs(false)} />}
+      {notificationsOpen && (
+        <div className="fixed right-5 top-16 z-50 w-80 rounded-xl border border-ink/10 bg-white p-4 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-ink/5 pb-2">
+            <b className="text-xs">Live notifications</b>
+            <button onClick={() => setNotificationsOpen(false)} aria-label="Close"><X size={14} /></button>
+          </div>
+          <div className="mt-2 max-h-64 divide-y divide-ink/5 overflow-y-auto text-xs">
+            {notifications.map((n) => (
+              <div key={n.id} className="py-2">
+                <p className="m-0 font-medium">{n.text}</p>
+                <small className="text-[10px] text-ink/45">{n.time}</small>
+              </div>
+            ))}
+            {notifications.length === 0 && <p className="py-4 text-center text-ink/45">No new alerts yet.</p>}
+          </div>
+        </div>
+      )}
+      {searchOpen && (
+        <div
+          onClick={() => setSearchOpen(false)}
+          className="fixed inset-0 z-50 flex items-start justify-center bg-ink/50 p-4 pt-20"
+        >
+          <section
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === "Escape") setSearchOpen(false); }}
+            className="w-full max-w-lg rounded-xl bg-white p-4 shadow-2xl"
+          >
+            <div className="flex items-center gap-2 border-b border-ink/10 pb-3">
+              <Search size={16} className="text-ink/45" />
+              <input
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search tables, orders, menu, inventory, team, or pages… (Ctrl+K)"
+                className="flex-1 border-0 text-sm outline-none"
+              />
+              <button onClick={() => setSearchOpen(false)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1 text-xs">
+              {searching && <p className="px-3 py-2 text-[11px] text-ink/45">Searching workspace…</p>}
+              {searchResults.map((item) => (
+                <button
+                  key={`${item.category}-${item.id}`}
+                  onClick={() => { setView(item.view); setSearchOpen(false); }}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-paper"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-leaf px-1.5 py-0.5 text-[9px] font-bold uppercase text-moss">{item.category}</span>
+                      <b className="truncate">{item.title}</b>
+                    </div>
+                    <small className="block truncate text-[10px] text-ink/50">{item.subtitle}</small>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-paper px-2 py-0.5 text-[10px] font-semibold text-ink/60">{item.badge}</span>
+                </button>
+              ))}
+              {navigation
+                .filter((n) => n.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                .map((n) => (
+                  <button
+                    key={n.name}
+                    onClick={() => { setView(n.name); setSearchOpen(false); }}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-paper"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="rounded bg-paper px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink/55">Page</span>
+                      <b>{n.name}</b>
+                    </span>
+                    <span className="text-[10px] text-ink/45">{viewRoutes[n.name]}</span>
+                  </button>
+                ))}
+              {searchQuery.trim() && !searching && searchResults.length === 0 && navigation.filter((n) => n.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+                <p className="py-4 text-center text-ink/45">No matching records in this workspace.</p>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+      {supportOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4">
+          <section className="w-full max-w-sm rounded-xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <b className="text-sm">Workspace help</b>
+              <button onClick={() => setSupportOpen(false)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-ink/65">
+              Signed in to <b>{restaurant?.name || "your restaurant"}</b> ({restaurant?.slug}). Use <b>Table QR codes</b> to share guest ordering links or manage team access in <b>Team</b>.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => { setSupportOpen(false); setShowQrs(true); }} className="flex-1 rounded-lg bg-ink py-2.5 text-xs font-bold text-white">Open Table QRs</button>
+              <button onClick={() => setSupportOpen(false)} className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold">Close</button>
+            </div>
+          </section>
+        </div>
+      )}
       <nav aria-label="Hotel navigation" className="fixed inset-x-0 bottom-0 z-30 overflow-x-auto border-t border-ink/10 bg-white px-1 pb-[env(safe-area-inset-bottom)] pt-1 lg:hidden">
         <div className="flex min-w-max">
           {navigation.map(({ name, icon: Icon, key }) => (
@@ -433,7 +668,7 @@ export function Workspace() {
               className={`flex min-w-[68px] flex-col items-center gap-1 px-2 py-2 text-[10px] font-semibold ${view === name ? "text-moss" : "text-ink/50"}`}
             >
               <Icon size={18} />
-              {t(key)}
+              {name === "Inventory" ? "Inventory" : t(key)}
             </button>
           ))}
         </div>
@@ -445,12 +680,10 @@ export function Workspace() {
 function PageHeader({
   view,
   setView,
-  notify,
   openQrs,
 }: {
   view: View;
   setView: (view: View) => void;
-  notify: (message: string) => void;
   openQrs: () => void;
 }) {
   const { t } = useLanguage();
@@ -479,6 +712,11 @@ function PageHeader({
       "CATALOG",
       t("menu.title"),
       "Manage dishes, guest-facing details and availability.",
+    ],
+    Inventory: [
+      "RECIPE & STOCK",
+      "Inventory",
+      "Track ingredients, unit costs and low-stock alerts.",
     ],
     Billing: [
       "PAYMENTS & SETTLEMENT",
@@ -509,87 +747,178 @@ function PageHeader({
         <p className="mb-0 mt-1 text-sm text-ink/55">{description}</p>
       </div>
       <div className="flex gap-2">
-        <button
-          className="hidden rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold sm:block"
-          onClick={openQrs}
-        >
-          Table QR codes
-        </button>
-        <button
-          className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white hover:bg-moss"
-          onClick={() =>
-            view === "Overview" || view === "Orders"
-              ? setView("Orders")
-              : notify(`${view} action started`)
-          }
-        >
-          <Plus size={16} />
-          {view === "Menu" ? "Add dish" : "New order"}
-        </button>
+        {view === "Overview" && (
+          <button
+            className="hidden rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold sm:block"
+            onClick={openQrs}
+          >
+            Table QR codes
+          </button>
+        )}
+        {view === "Overview" && (
+          <button
+            className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white hover:bg-moss"
+            onClick={() => setView("Orders")}
+          >
+            <Plus size={16} />
+            View orders
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
+function playOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch { /* ignore */ }
+}
+
 function Kitchen({
   orders,
   progress,
+  notify,
 }: {
   orders: Order[];
   progress: (id: string) => void;
+  notify: (message: string) => void;
 }) {
+  const [stationFilter, setStationFilter] = useState("all");
+  const [muted, setMuted] = useState(false);
+  const [menuItems, setMenuItems] = useState<{ _id: string; name: string; station: string; isAvailable: boolean }[]>([]);
+
+  useEffect(() => {
+    const token = localStorage.getItem("websone-token") || "";
+    if (!token) return;
+    apiFetch<{ items: { _id: string; name: string; station: string; isAvailable: boolean }[] }>("/menu", { token })
+      .then((res) => setMenuItems(res.items))
+      .catch(() => undefined);
+  }, []);
+
+  const toggle86 = async (item: { _id: string; name: string; isAvailable: boolean }) => {
+    const token = localStorage.getItem("websone-token") || "";
+    try {
+      const res = await apiFetch<{ item: { _id: string; name: string; station: string; isAvailable: boolean } }>(
+        `/menu/${item._id}`,
+        { method: "PATCH", token, body: { isAvailable: !item.isAvailable } },
+      );
+      setMenuItems((cur) => cur.map((entry) => (entry._id === item._id ? res.item : entry)));
+      notify(res.item.isAvailable ? `${item.name} back in stock` : `86'd: ${item.name} marked out of stock`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not update item.");
+    }
+  };
+
+  const stations = ["all", "hot-line", "grill", "bar", "dessert"];
+  const activeOrders = orders.filter((o) => o.status !== "Served");
+  const visibleOrders = stationFilter === "all"
+    ? activeOrders
+    : activeOrders.filter((o) => (o.station || "hot-line").toLowerCase() === stationFilter || o.station === "multiple");
+
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      {["Hot line", "Grill", "Bar"].map((station, index) => {
-        const order = orders[index];
-        return (
-          <section
-            key={station}
-            className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="m-0 flex items-center gap-2 text-sm font-bold">
-                <i className="h-2 w-2 rounded-full bg-moss" />
-                {station}
-              </h2>
-              <small className="text-xs text-ink/50">
-                {order ? "1 active" : "All clear"}
-              </small>
-            </div>
-            {order ? (
-              <article className="rounded-xl border border-ink/10 p-4">
-                <div className="flex justify-between text-[10px] font-bold text-ink/55">
-                  <span>{order.id}</span>
-                  <span className="flex items-center gap-1">
-                    <Clock3 size={12} />
-                    {String(order.minutes).padStart(2, "0")}:12
-                  </span>
-                </div>
-                <div className="my-2 flex justify-between">
-                  <b>{order.table}</b>
-                  <span className="rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-coral">
-                    {order.status}
-                  </span>
-                </div>
-                <p className="my-3 rounded-md bg-paper p-2 text-xs text-ink/60">
-                  {order.items}
-                </p>
-                <button
-                  onClick={() => progress(order.id)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
-                >
-                  <Check size={14} />
-                  {order.status === "Ready" ? "Mark served" : "Mark ready"}
-                </button>
-              </article>
-            ) : (
-              <div className="rounded-lg bg-paper p-5 text-center text-xs text-ink/50">
-                No active tickets
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {stations.map((st) => (
+            <button
+              key={st}
+              onClick={() => setStationFilter(st)}
+              className={`rounded-lg px-3 py-2 text-xs font-bold capitalize ${stationFilter === st ? "bg-ink text-white" : "bg-white text-ink/60"}`}
+            >
+              {st === "all" ? `All stations (${activeOrders.length})` : st}
+            </button>
+          ))}
+        </div>
+        <button
+          onClick={() => {
+            setMuted((m) => !m);
+            if (muted) playOrderChime();
+          }}
+          className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold"
+        >
+          {muted ? "Sound: Muted" : "Sound: On"}
+        </button>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {visibleOrders.map((order) => {
+          const agingColor =
+            order.minutes >= 20
+              ? "border-coral bg-orange-50/40"
+              : order.minutes >= 10
+                ? "border-amber-400 bg-amber-50/30"
+                : "border-moss/25 bg-white";
+          const timerBadge =
+            order.minutes >= 20
+              ? "text-coral"
+              : order.minutes >= 10
+                ? "text-amber-700"
+                : "text-moss";
+          return (
+            <article key={order.id} className={`rounded-xl border p-4 shadow-panel ${agingColor}`}>
+              <div className="flex justify-between text-[10px] font-bold text-ink/55">
+                <span>{order.id} · {order.station || "hot-line"}</span>
+                <span className={`flex items-center gap-1 ${timerBadge}`}>
+                  <Clock3 size={12} />
+                  {order.minutes} min
+                </span>
               </div>
-            )}
-          </section>
-        );
-      })}
+              <div className="my-2 flex justify-between">
+                <b>{order.table}</b>
+                <span className="rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-coral">
+                  {order.status}
+                </span>
+              </div>
+              <p className="my-3 rounded-md bg-paper p-2 text-xs text-ink/70">
+                {order.items}
+              </p>
+              <button
+                onClick={() => progress(order.id)}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+              >
+                <Check size={14} />
+                {order.status === "Ready" ? "Mark served" : order.status === "Preparing" ? "Mark ready" : "Start preparing"}
+              </button>
+            </article>
+          );
+        })}
+        {visibleOrders.length === 0 && (
+          <div className="rounded-xl bg-white p-8 text-center text-xs text-ink/50 md:col-span-2 xl:col-span-3">
+            All clear — no active tickets for this station.
+          </div>
+        )}
+      </div>
+
+      {menuItems.length > 0 && (
+        <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel">
+          <h3 className="mb-3 mt-0 text-xs font-bold uppercase tracking-wider text-ink/55">Quick 86'd / Out-of-Stock Toggle</h3>
+          <div className="flex flex-wrap gap-2">
+            {menuItems.map((item) => (
+              <button
+                key={item._id}
+                onClick={() => void toggle86(item)}
+                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${item.isAvailable ? "bg-leaf text-moss" : "bg-orange-100 text-coral line-through"}`}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -597,27 +926,47 @@ function Kitchen({
 function OrderList({
   orders,
   progress,
+  onRefresh,
 }: {
   orders: Order[];
   progress: (id: string) => void;
+  onRefresh?: () => void;
 }) {
+  const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
+  const visible = orders.filter((o) =>
+    filter === "active" ? o.status !== "Served" : filter === "completed" ? o.status === "Served" : true,
+  );
   return (
     <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/5 p-4">
         <div className="flex gap-2">
-          <button className="rounded-md bg-ink px-3 py-2 text-xs font-bold text-white">
+          <button
+            onClick={() => setFilter("all")}
+            className={`rounded-md px-3 py-2 text-xs font-bold ${filter === "all" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+          >
             All <span className="ml-1 text-citrus">{orders.length}</span>
           </button>
-          <button className="rounded-md px-3 py-2 text-xs font-semibold text-ink/55">
+          <button
+            onClick={() => setFilter("active")}
+            className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "active" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+          >
             Active
           </button>
-          <button className="rounded-md px-3 py-2 text-xs font-semibold text-ink/55">
+          <button
+            onClick={() => setFilter("completed")}
+            className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "completed" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+          >
             Completed
           </button>
         </div>
-        <button className="flex items-center gap-2 rounded-md border border-ink/10 px-3 py-2 text-xs font-semibold">
-          Today <ChevronDown size={13} />
-        </button>
+        {onRefresh && (
+          <button
+            onClick={onRefresh}
+            className="flex items-center gap-2 rounded-md border border-ink/10 px-3 py-2 text-xs font-semibold hover:bg-paper"
+          >
+            Refresh
+          </button>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[700px] text-left text-xs">
@@ -639,7 +988,7 @@ function OrderList({
             </tr>
           </thead>
           <tbody className="divide-y divide-ink/5">
-            {orders.map((order) => (
+            {visible.map((order) => (
               <tr key={order.id}>
                 <td className="px-4 py-4 font-bold">{order.id}</td>
                 <td className="px-4 py-4 font-semibold">
@@ -682,22 +1031,16 @@ function Billing() {
 }
 
 function WorkspaceLogin({
-  close,
+  onSuccess,
   notify,
 }: {
-  close: () => void;
+  onSuccess: () => void;
   notify: (message: string) => void;
 }) {
   const { setLanguage } = useLanguage();
   const [role, setRole] = useState("Restaurant admin");
-  const [creating, setCreatingState] = useState(false);
-  const setCreating = (value: boolean) => {
-    if (value) window.location.assign("/platform");
-    else setCreatingState(false);
-  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [restaurantName, setRestaurantName] = useState("");
   const [workspaceSlug, setWorkspaceSlug] = useState(
     () => localStorage.getItem("websone-last-workspace") || "",
   );
@@ -710,7 +1053,6 @@ function WorkspaceLogin({
       return [];
     }
   });
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const submit = async () => {
@@ -738,7 +1080,7 @@ function WorkspaceLogin({
         ]),
       );
       notify("Signed in to your workspace");
-      close();
+      onSuccess();
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -750,19 +1092,12 @@ function WorkspaceLogin({
     }
   };
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+    <div className="grid min-h-screen place-items-center bg-paper p-4">
       <section className="relative grid max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl md:grid-cols-2">
-        <button
-          onClick={close}
-          className="absolute right-4 top-4 z-10 rounded-full bg-white/80 p-2"
-          aria-label="Close"
-        >
-          <X size={18} />
-        </button>
         <div className="hidden flex-col justify-between bg-ink p-8 text-white md:flex">
           <div>
             <div className="text-xs font-bold tracking-[.18em] text-citrus">
-              WEBSONE LABS
+              SURAJ LABS
             </div>
             <h2 className="mt-16 font-display text-4xl font-extrabold leading-tight">
               Your whole restaurant, in sync.
@@ -787,53 +1122,12 @@ function WorkspaceLogin({
             HOTEL WORKSPACE
           </p>
           <h2 className="mb-1 mt-2 font-display text-2xl font-extrabold">
-            {creating ? "Set up your restaurant" : "Welcome back"}
+            Welcome back
           </h2>
           <p className="mb-5 text-xs text-ink/55">
-            {creating
-              ? "Create a private workspace for your team."
-              : "Sign in to your restaurant workspace."}
+            Sign in to your restaurant workspace.
           </p>
-          {creating && (
-            <>
-              <label className="mb-3 block text-[10px] font-bold">
-                Restaurant name
-                <input
-                  value={restaurantName}
-                  onChange={(event) => setRestaurantName(event.target.value)}
-                  placeholder="Your restaurant name"
-                  className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
-                />
-              </label>
-              <label className="mb-3 block text-[10px] font-bold">
-                Workspace slug
-                <input
-                  list="saved-workspaces"
-                  value={workspaceSlug}
-                  onChange={(event) =>
-                    setWorkspaceSlug(
-                      event.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9-]/g, "-"),
-                    )
-                  }
-                  placeholder="your-restaurant"
-                  className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
-                />
-              </label>
-              <label className="mb-3 block text-[10px] font-bold">
-                Admin name
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Your name"
-                  className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
-                />
-              </label>
-            </>
-          )}
-          {!creating && (
-            <>
+          <>
               <label className="mb-3 block text-[10px] font-bold">
                 Workspace
                 <input
@@ -867,7 +1161,6 @@ function WorkspaceLogin({
                 </select>
               </label>
             </>
-          )}
           <label className="mb-3 block text-[10px] font-bold">
             Email address
             <input
@@ -881,15 +1174,11 @@ function WorkspaceLogin({
           </label>
           <label className="mb-4 block text-[10px] font-bold">
             Password
-            <input
+            <PasswordInput
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              type="password"
-              autoComplete={creating ? "new-password" : "current-password"}
-              placeholder={
-                creating ? "At least 10 characters" : "Enter your password"
-              }
-              className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
+              onChange={setPassword}
+              autoComplete="current-password"
+              placeholder="Enter your password"
             />
           </label>
           {error && (
@@ -905,26 +1194,11 @@ function WorkspaceLogin({
             onClick={submit}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white disabled:opacity-60"
           >
-            {busy
-              ? "Please wait…"
-              : creating
-                ? "Create workspace"
-                : "Continue to workspace"}{" "}
+            {busy ? "Please wait…" : "Continue to workspace"}{" "}
             {!busy && <ArrowRight size={15} />}
           </button>
-          <button
-            onClick={() => {
-              setCreating(!creating);
-              setError("");
-            }}
-            className="mt-4 w-full text-center text-[10px] font-bold text-moss"
-          >
-            {creating
-              ? "← Back to sign in"
-              : "+ Create a new restaurant workspace"}
-          </button>
-          <p className="mt-5 text-center text-[9px] text-ink/45">
-            Each restaurant has a private, isolated workspace.
+          <p className="mt-5 text-center text-[10px] leading-4 text-ink/50">
+            Access is restricted to workspaces provisioned by your Platform Admin.
           </p>
         </div>
       </section>

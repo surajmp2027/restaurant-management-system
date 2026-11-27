@@ -8,9 +8,11 @@ import {
   Clock3,
   Coffee,
   CreditCard,
+  Moon,
   Plus,
   Sparkles,
   Star,
+  Sun,
   Wifi,
   X,
 } from "lucide-react";
@@ -18,19 +20,36 @@ import { io } from "socket.io-client";
 import { API_BASE_URL, apiFetch } from "../api";
 import { enablePushNotifications } from "../push";
 import { useLanguage } from "../i18n";
+import { useTheme } from "../theme";
 
+type MenuOption = { name: string; choices: { name: string; priceDelta: number }[] };
 type MenuItem = {
   _id: string;
   name: string;
   description: string;
   category: string;
   price: number;
+  effectivePrice?: number;
+  isHappyHour?: boolean;
+  isCombo?: boolean;
+  prepMinutes?: number;
+  options?: MenuOption[];
   dietary: string[];
   allergens: string[];
   spiceLevel: string;
   portion: string;
   station: string;
   imageUrl?: string;
+};
+type SharedCartItem = {
+  guestId: string;
+  guestName: string;
+  itemId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  options: { name: string; priceDelta: number }[];
+  notes: string;
 };
 type TableInfo = { id: string; label: string; seats: number };
 type PublicRestaurant = {
@@ -41,6 +60,8 @@ type GuestOrder = {
   id: string;
   orderNumber: string;
   status: string;
+  station?: string;
+  estimatedMinutes?: number;
   subtotal?: number;
   tax?: number;
   tip?: number;
@@ -60,7 +81,8 @@ type GameSession = {
 
 export default function GuestApp() {
   const { language, setLanguage, languageNames, t } = useLanguage();
-  const tableCode = window.location.pathname.split("/").pop() || "";
+  const { theme, toggleTheme } = useTheme();
+  const tableCode = window.location.pathname.split("/").filter(Boolean).pop() || "";
   const [restaurant, setRestaurant] = useState<PublicRestaurant | null>(null);
   const [table, setTable] = useState<TableInfo | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
@@ -82,21 +104,32 @@ export default function GuestApp() {
   const [notice, setNotice] = useState("");
   const [tip, setTip] = useState(0);
   const [splitCount, setSplitCount] = useState(1);
+  const [splitByItemIds, setSplitByItemIds] = useState<string[]>([]);
+  const [sharedCart, setSharedCart] = useState<SharedCartItem[]>([]);
+  const [recommendations, setRecommendations] = useState<MenuItem[]>([]);
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, { name: string; priceDelta: number }[]>>({});
+  const [optionItem, setOptionItem] = useState<MenuItem | null>(null);
+  const [guestId] = useState(() => localStorage.getItem("websone-guest-id") || (() => { const id = `g_${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem("websone-guest-id", id); return id; })());
+  const [payingOnline, setPayingOnline] = useState(false);
 
   const notify = (text: string) => {
     setNotice(text);
     window.setTimeout(() => setNotice(""), 2800);
   };
-  useEffect(() => {
+  const loadTableData = () => {
     apiFetch<{
       restaurant: PublicRestaurant;
       table: TableInfo;
       menu: MenuItem[];
+      sharedCart?: SharedCartItem[];
+      recommendations?: MenuItem[];
     }>(`/public/tables/${encodeURIComponent(tableCode)}`)
-      .then(({ restaurant: venue, table: scannedTable, menu: items }) => {
+      .then(({ restaurant: venue, table: scannedTable, menu: items, sharedCart: sCart, recommendations: recs }) => {
         setRestaurant(venue);
         setTable(scannedTable);
         setMenu(items);
+        setSharedCart(sCart || []);
+        setRecommendations(recs || []);
         setLoadError("");
       })
       .catch((requestError) =>
@@ -107,7 +140,8 @@ export default function GuestApp() {
         ),
       )
       .finally(() => setLoading(false));
-  }, [tableCode]);
+  };
+  useEffect(() => { loadTableData(); }, [tableCode]);
 
   useEffect(() => {
     if (!table || !tableCode) return;
@@ -139,6 +173,8 @@ export default function GuestApp() {
     socket.on("table:help:received", () =>
       notify("Your waiter has been notified."),
     );
+    socket.on("cart:updated", (updatedCart: SharedCartItem[]) => setSharedCart(updatedCart));
+    socket.on("menu:updated", () => loadTableData());
     return () => {
       socket.disconnect();
     };
@@ -164,10 +200,15 @@ export default function GuestApp() {
     (sum, quantity) => sum + quantity,
     0,
   );
+  const itemPrice = (item: MenuItem) => {
+    const base = item.effectivePrice ?? item.price;
+    const delta = (selectedOptions[item._id] || []).reduce((s, o) => s + (o.priceDelta || 0), 0);
+    return base + delta;
+  };
   const subtotal = useMemo(
     () =>
-      menu.reduce((sum, item) => sum + item.price * (cart[item._id] || 0), 0),
-    [cart, menu],
+      menu.reduce((sum, item) => sum + itemPrice(item) * (cart[item._id] || 0), 0),
+    [cart, menu, selectedOptions],
   );
   const openOrders = orders.filter(
     (order) => order.status !== "cancelled" && order.status !== "paid",
@@ -186,7 +227,7 @@ export default function GuestApp() {
     try {
       const items = Object.entries(cart)
         .filter(([, quantity]) => quantity > 0)
-        .map(([itemId, quantity]) => ({ itemId, quantity }));
+        .map(([itemId, quantity]) => ({ itemId, quantity, options: selectedOptions[itemId] || [] }));
       const result = await apiFetch<{ order: GuestOrder }>(
         "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
         { method: "POST", body: { items, tip } },
@@ -202,6 +243,62 @@ export default function GuestApp() {
           ? requestError.message
           : "Order could not be sent.",
       );
+    }
+  };
+  const syncSharedItem = async (item: MenuItem, quantity: number) => {
+    try {
+      const res = await apiFetch<{ sharedCart: SharedCartItem[] }>(
+        `/public/tables/${encodeURIComponent(tableCode)}/cart`,
+        {
+          method: "POST",
+          body: { guestId, guestName: "Table guest", itemId: item._id, quantity, options: selectedOptions[item._id] || [] },
+        },
+      );
+      setSharedCart(res.sharedCart);
+    } catch { /* ignore */ }
+  };
+  const submitSharedOrder = async () => {
+    if (!sharedCart.length) return;
+    try {
+      const items = sharedCart.map((c) => ({ itemId: c.itemId, quantity: c.quantity, options: c.options || [], notes: c.notes || "" }));
+      const result = await apiFetch<{ order: GuestOrder }>(
+        `/public/tables/${encodeURIComponent(tableCode)}/orders`,
+        { method: "POST", body: { items, tip, clearSharedCart: true } },
+      );
+      setOrders((cur) => [result.order, ...cur]);
+      setSharedCart([]);
+      notify(`Group order ${result.order.orderNumber} sent!`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not send group order.");
+    }
+  };
+  const payOnline = async () => {
+    const selectedTotal = splitByItemIds.length
+      ? openOrders.filter((o) => splitByItemIds.includes(o.id)).reduce((s, o) => s + o.total, 0)
+      : Math.ceil((billSubtotal + taxEstimate + tipTotal) / splitCount);
+    setPayingOnline(true);
+    try {
+      const init = await apiFetch<{ provider: string; orderId: string; amount: number; verificationToken?: string }>(
+        `/public/tables/${encodeURIComponent(tableCode)}/checkout`,
+        { method: "POST", body: { amount: selectedTotal } },
+      );
+      await apiFetch(`/public/tables/${encodeURIComponent(tableCode)}/checkout/verify`, {
+        method: "POST",
+        body: {
+          provider: init.provider,
+          orderId: init.orderId,
+          paymentId: `pay_${Date.now()}`,
+          verificationToken: init.verificationToken,
+          splitMode: splitByItemIds.length ? "by-item" : splitCount > 1 ? "equal" : "full",
+        },
+      });
+      notify("Payment verified and table settled!");
+      await loadOrders();
+      setShowBill(false);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Online checkout failed.");
+    } finally {
+      setPayingOnline(false);
     }
   };
   const callWaiter = async () => {
@@ -339,13 +436,13 @@ export default function GuestApp() {
   if (showBill)
     return (
       <div className="min-h-screen bg-paper px-4 pb-10 text-ink">
-        <header className="mx-auto flex max-w-xl items-center justify-between py-5">
-          <b className="font-display text-lg">{restaurant.name}</b>
+        <header className="mx-auto flex max-w-xl items-center justify-between gap-2 py-5">
+          <b className="min-w-0 truncate font-display text-lg">{restaurant.name}</b>
           <button
             onClick={() => setShowBill(false)}
-            className="rounded-full bg-white px-3 py-2 text-xs font-bold"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-3 py-2 text-xs font-bold"
           >
-            {table.label} <ChevronDown size={13} className="inline" />
+            <span>{table.label}</span> <ChevronDown size={13} />
           </button>
         </header>
         <main className="mx-auto max-w-xl">
@@ -365,20 +462,32 @@ export default function GuestApp() {
             Review your open orders, add a tip and split the total.
           </p>
           <section className="mt-6 rounded-xl bg-white p-5">
-            {openOrders.map((order) => (
-              <div
-                key={order.id}
-                className="flex justify-between border-b border-ink/5 py-3 text-xs"
-              >
-                <span>
-                  <b className="block">{order.orderNumber}</b>
-                  <small className="mt-1 block text-ink/45">
-                    {order.status}
-                  </small>
-                </span>
-                <b>{formatMoney(order.total)}</b>
-              </div>
-            ))}
+            {openOrders.map((order) => {
+              const checked = splitByItemIds.includes(order.id);
+              return (
+                <label
+                  key={order.id}
+                  className="flex cursor-pointer items-center justify-between border-b border-ink/5 py-3 text-xs"
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSplitByItemIds((cur) =>
+                          cur.includes(order.id) ? cur.filter((id) => id !== order.id) : [...cur, order.id],
+                        )
+                      }
+                    />
+                    <span>
+                      <b className="block">{order.orderNumber}</b>
+                      <small className="mt-1 block text-ink/45">{order.status}</small>
+                    </span>
+                  </span>
+                  <b>{formatMoney(order.total)}</b>
+                </label>
+              );
+            })}
             <BillLine
               label="Food & drinks"
               amount={formatMoney(billSubtotal)}
@@ -432,16 +541,13 @@ export default function GuestApp() {
           </section>
           <div className="mt-5 space-y-2">
             <button
-              onClick={() =>
-                notify(
-                  "Online checkout is not configured for this restaurant yet.",
-                )
-              }
-              className="flex w-full items-center justify-between rounded-lg border border-ink/10 bg-white p-4 text-xs font-semibold"
+              disabled={payingOnline || openOrders.length === 0}
+              onClick={() => void payOnline()}
+              className="flex w-full items-center justify-between rounded-lg border border-moss/30 bg-leaf/60 p-4 text-xs font-bold text-moss disabled:opacity-50"
             >
               <span className="flex items-center gap-2">
                 <CreditCard size={16} />
-                Card, UPI or mobile wallet
+                {payingOnline ? "Processing UPI / Razorpay…" : "Pay online (UPI / Razorpay)"}
               </span>
               <ChevronRight size={15} />
             </button>
@@ -470,14 +576,27 @@ export default function GuestApp() {
 
   return (
     <div className="min-h-screen bg-paper pb-24 text-ink">
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-ink/10 bg-white/95 px-4 py-3 backdrop-blur">
-        <b className="font-display text-lg">{restaurant.name}</b>
-        <div className="flex items-center gap-2">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-ink/10 bg-white/95 px-3 py-2.5 backdrop-blur sm:flex-nowrap sm:px-4 sm:py-3">
+        <b className="min-w-0 flex-1 truncate font-display text-base sm:text-lg">{restaurant.name}</b>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            aria-label="Toggle dark mode"
+            onClick={toggleTheme}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-ink/10 bg-white text-ink/70"
+          >
+            {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
           <label className="sr-only" htmlFor="guest-language">Language</label>
-          <select id="guest-language" aria-label="Language" value={language} onChange={(event) => setLanguage(event.target.value as "en" | "hi" | "kn")} className="max-w-[108px] rounded-lg border border-ink/10 bg-white px-2 py-2 text-[10px] font-semibold">
+          <select id="guest-language" aria-label="Language" value={language} onChange={(event) => setLanguage(event.target.value as "en" | "hi" | "kn")} className="w-[78px] shrink-0 rounded-lg border border-ink/10 bg-white px-1.5 py-1.5 text-[10px] font-semibold sm:w-auto sm:max-w-[108px] sm:px-2 sm:py-2">
             {Object.entries(languageNames).map(([code, name]) => <option value={code} key={code}>{name}</option>)}
           </select>
-          <button onClick={() => setShowBill(true)} className="rounded-full bg-paper px-3 py-2 text-xs font-bold">{table.label}⌄</button>
+          <button
+            onClick={() => setShowBill(true)}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-paper px-2.5 py-1.5 text-[11px] font-bold sm:px-3 sm:py-2 sm:text-xs"
+          >
+            <span className="max-w-[84px] truncate sm:max-w-none">{table.label}</span>
+            <ChevronDown size={13} />
+          </button>
         </div>
       </header>
       <section className="relative overflow-hidden bg-ink px-5 py-10 text-white sm:px-8">
@@ -545,6 +664,59 @@ export default function GuestApp() {
         </div>
         {activeTab === "Menu" ? (
           <main className="px-4">
+            {openOrders.length > 0 && (
+              <section className="mt-4 rounded-xl border border-moss/20 bg-white p-4 shadow-panel">
+                <p className="m-0 text-[9px] font-bold tracking-[.16em] text-moss">LIVE ORDER TRACKER</p>
+                <div className="mt-2 space-y-2.5">
+                  {openOrders.slice(0, 3).map((ord) => {
+                    const steps = ["received", "preparing", "ready", "served"];
+                    const idx = Math.max(0, steps.indexOf(ord.status.toLowerCase()));
+                    return (
+                      <div key={ord.id} className="rounded-lg bg-paper p-3 text-xs">
+                        <div className="flex justify-between font-bold">
+                          <span>{ord.orderNumber}</span>
+                          <span className="text-moss">~{ord.estimatedMinutes || 12} min ETA</span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-4 gap-1">
+                          {steps.map((st, i) => (
+                            <div key={st} className={`rounded py-1 text-center text-[9px] font-bold capitalize ${i <= idx ? "bg-moss text-white" : "bg-white text-ink/40"}`}>
+                              {st}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+            {sharedCart.length > 0 && (
+              <section className="mt-4 rounded-xl border border-ink/10 bg-white p-4 shadow-panel">
+                <div className="flex items-center justify-between">
+                  <b className="text-xs">Group table cart ({sharedCart.reduce((s, c) => s + c.quantity, 0)} items)</b>
+                  <button onClick={() => void submitSharedOrder()} className="rounded-lg bg-ink px-3 py-1.5 text-[10px] font-bold text-white">
+                    Send group order
+                  </button>
+                </div>
+              </section>
+            )}
+            {recommendations.length > 0 && (
+              <section className="mt-4">
+                <p className="mb-2 text-[9px] font-bold tracking-[.16em] text-moss">FREQUENTLY ORDERED TOGETHER</p>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {recommendations.map((rec) => (
+                    <button
+                      key={rec._id}
+                      onClick={() => setCart((c) => ({ ...c, [rec._id]: (c[rec._id] || 0) + 1 }))}
+                      className="shrink-0 rounded-xl border border-ink/10 bg-white px-3 py-2 text-left text-[11px]"
+                    >
+                      <b className="block">{rec.name}</b>
+                      <span className="text-moss">{formatMoney(rec.effectivePrice ?? rec.price)} · + Add</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="flex items-end justify-between py-5">
               <div>
                 <p className="m-0 text-[9px] font-bold tracking-[.16em] text-moss">
@@ -597,8 +769,15 @@ export default function GuestApp() {
                   </div>
                   <div className="min-w-0 flex-1 py-1">
                     <div className="flex justify-between gap-2">
-                      <h3 className="m-0 text-xs font-bold">{item.name}</h3>
-                      <b className="text-xs">{formatMoney(item.price)}</b>
+                      <h3 className="m-0 text-xs font-bold">
+                        {item.name}
+                        {item.isCombo && <span className="ml-1.5 rounded bg-citrus/40 px-1.5 py-0.5 text-[9px]">Combo</span>}
+                        {item.isHappyHour && <span className="ml-1.5 rounded bg-orange-100 px-1.5 py-0.5 text-[9px] text-coral">Happy Hour</span>}
+                      </h3>
+                      <b className="text-xs">
+                        {item.isHappyHour && <s className="mr-1 text-[10px] text-ink/40">{formatMoney(item.price)}</s>}
+                        {formatMoney(itemPrice(item))}
+                      </b>
                     </div>
                     <p className="mb-2 mt-1 text-[10px] leading-4 text-ink/55">
                       {item.description}
@@ -664,9 +843,14 @@ export default function GuestApp() {
                       </div>
                     ) : (
                       <button
-                        onClick={() =>
-                          setCart((current) => ({ ...current, [item._id]: 1 }))
-                        }
+                        onClick={() => {
+                          if (item.options && item.options.length > 0) {
+                            setOptionItem(item);
+                          } else {
+                            setCart((current) => ({ ...current, [item._id]: 1 }));
+                            void syncSharedItem(item, 1);
+                          }
+                        }}
                         className="flex items-center gap-1 rounded-lg border border-moss px-2 py-1.5 text-[9px] font-bold text-moss"
                       >
                         ADD <Plus size={11} />
@@ -700,11 +884,62 @@ export default function GuestApp() {
           <GuestGames
             game={game}
             table={table}
+            tableCode={tableCode}
             onInvite={() => void inviteTable()}
             onAnswer={(choice) => void answerQuestion(choice)}
+            notify={notify}
           />
         )}
       </div>
+      {optionItem && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <b className="text-sm">{optionItem.name}</b>
+              <button onClick={() => setOptionItem(null)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="mt-4 space-y-3">
+              {optionItem.options?.map((opt) => (
+                <div key={opt.name}>
+                  <small className="block text-[10px] font-bold text-ink/55">{opt.name}</small>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {opt.choices.map((ch) => {
+                      const active = (selectedOptions[optionItem._id] || []).some((s) => s.name === `${opt.name}: ${ch.name}`);
+                      return (
+                        <button
+                          key={ch.name}
+                          onClick={() =>
+                            setSelectedOptions((cur) => ({
+                              ...cur,
+                              [optionItem._id]: [
+                                ...(cur[optionItem._id] || []).filter((s) => !s.name.startsWith(`${opt.name}: `)),
+                                { name: `${opt.name}: ${ch.name}`, priceDelta: ch.priceDelta },
+                              ],
+                            }))
+                          }
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${active ? "border-moss bg-leaf text-moss" : "border-ink/15"}`}
+                        >
+                          {ch.name}{ch.priceDelta > 0 ? ` (+${formatMoney(ch.priceDelta)})` : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                setCart((cur) => ({ ...cur, [optionItem._id]: (cur[optionItem._id] || 0) + 1 }));
+                void syncSharedItem(optionItem, (cart[optionItem._id] || 0) + 1);
+                setOptionItem(null);
+              }}
+              className="mt-5 w-full rounded-lg bg-ink py-3 text-xs font-bold text-white"
+            >
+              Add to order · {formatMoney(itemPrice(optionItem))}
+            </button>
+          </section>
+        </div>
+      )}
       {count > 0 && (
         <button
           onClick={() => setConfirmOrder(true)}
@@ -847,30 +1082,101 @@ export default function GuestApp() {
 function GuestGames({
   game,
   table,
+  tableCode,
   onInvite,
   onAnswer,
+  notify,
 }: {
   game: GameSession | null;
   table: TableInfo;
+  tableCode: string;
   onInvite: () => void;
   onAnswer: (choice: number) => void;
+  notify: (msg: string) => void;
 }) {
+  const [spinReward, setSpinReward] = useState("");
+  const [spinning, setSpinning] = useState(false);
+  const [wheelAngle, setWheelAngle] = useState(0);
+  const [leaderboard, setLeaderboard] = useState<{ tableId: string; label: string; score: number }[]>([]);
+
+  useEffect(() => {
+    apiFetch<{ leaderboard: { tableId: string; label: string; score: number }[] }>(
+      `/public/tables/${encodeURIComponent(tableCode)}/games/leaderboard`,
+    )
+      .then((res) => setLeaderboard(res.leaderboard))
+      .catch(() => undefined);
+  }, [tableCode, game?.status]);
+
+  const spinWheel = async () => {
+    if (spinning) return;
+    setSpinning(true);
+    try {
+      const res = await apiFetch<{ reward: string; segments?: string[] }>(
+        `/public/tables/${encodeURIComponent(tableCode)}/games/spin-wheel`,
+        { method: "POST", body: {} },
+      );
+      const segments = res.segments || [];
+      const idx = Math.max(0, segments.indexOf(res.reward));
+      const slice = 360 / Math.max(1, segments.length || 6);
+      setWheelAngle((prev) => prev + 1440 + (360 - idx * slice - slice / 2));
+      window.setTimeout(() => {
+        setSpinReward(res.reward);
+        setSpinning(false);
+        notify(`Wheel result: ${res.reward}`);
+      }, 3000);
+    } catch (err) {
+      setSpinning(false);
+      notify(err instanceof Error ? err.message : "Could not spin wheel.");
+    }
+  };
+
   const isFrom = game?.fromTableId === table.id;
   const score = game
     ? `${isFrom ? game.scores.from : game.scores.to} – ${isFrom ? game.scores.to : game.scores.from}`
     : "";
   return (
     <section className="px-5 py-9">
-      <div className="mx-auto max-w-md text-center">
-        <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-moss">
-          <Sparkles size={23} />
+      <div className="mx-auto max-w-md space-y-6 text-center">
+        <div>
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-moss">
+            <Sparkles size={23} />
+          </div>
+          <p className="mb-1 mt-4 text-[9px] font-bold tracking-[.16em] text-moss">
+            AT {table.label.toUpperCase()}
+          </p>
+          <h2 className="m-0 font-display text-2xl font-extrabold">
+            Pass the time, together.
+          </h2>
         </div>
-        <p className="mb-1 mt-4 text-[9px] font-bold tracking-[.16em] text-moss">
-          AT {table.label.toUpperCase()}
-        </p>
-        <h2 className="m-0 font-display text-2xl font-extrabold">
-          Pass the time, together.
-        </h2>
+
+        <div className="rounded-xl bg-white p-5 shadow-panel">
+          <b className="block text-sm">Spin the Wheel</b>
+          <p className="mt-1 text-xs text-ink/55">Try your luck once every 30 minutes for a table reward.</p>
+          <div className="relative mx-auto my-4 h-44 w-44">
+            <div className="absolute left-1/2 -top-2 z-10 -translate-x-1/2 border-x-8 border-t-[14px] border-x-transparent border-t-coral" />
+            <div
+              style={{
+                transform: `rotate(${wheelAngle}deg)`,
+                transition: "transform 3s cubic-bezier(0.17, 0.67, 0.12, 0.99)",
+                background: "conic-gradient(#285d50 0deg 60deg, #d8ed75 60deg 120deg, #18332f 120deg 180deg, #e76f51 180deg 240deg, #dcefe5 240deg 300deg, #f4a261 300deg 360deg)",
+              }}
+              className="grid h-full w-full place-items-center rounded-full border-4 border-ink/15 shadow-inner"
+            >
+              <span className="grid h-10 w-10 place-items-center rounded-full bg-white text-[10px] font-extrabold text-ink shadow">
+                SPIN
+              </span>
+            </div>
+          </div>
+          {spinReward && <p className="mt-2 rounded-lg bg-leaf p-2.5 text-xs font-bold text-moss">Reward: {spinReward}</p>}
+          <button
+            disabled={spinning}
+            onClick={() => void spinWheel()}
+            className="mt-2 w-full rounded-lg bg-moss py-2.5 text-xs font-bold text-white disabled:opacity-60"
+          >
+            {spinning ? "Spinning…" : "Spin now"}
+          </button>
+        </div>
+
         {!game || game.status === "pending" ? (
           <>
             <p className="mx-auto max-w-xs text-sm leading-6 text-ink/55">
@@ -932,6 +1238,20 @@ function GuestGames({
           <p className="mt-4 text-sm text-ink/55">
             The invite was declined. Try another table.
           </p>
+        )}
+
+        {leaderboard.length > 0 && (
+          <div className="rounded-xl bg-white p-4 text-left shadow-panel">
+            <b className="block text-xs uppercase tracking-wider text-ink/55">Table Leaderboard</b>
+            <div className="mt-2 divide-y divide-ink/5 text-xs">
+              {leaderboard.map((row, idx) => (
+                <div key={row.tableId} className="flex justify-between py-2">
+                  <span>#{idx + 1} · {row.label}</span>
+                  <b>{row.score} pts</b>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </section>

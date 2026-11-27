@@ -1,0 +1,341 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+type RestaurantSettings {
+  taxRate       Float  @default(0.05)
+  serviceCharge Float  @default(0)
+  wifiSsid      String @default("")
+  wifiPassword  String @default("")
+  currency      String @default("INR")
+}
+
+type MenuChoice {
+  name       String
+  priceDelta Float  @default(0)
+}
+
+type MenuOption {
+  name    String
+  choices MenuChoice[]
+}
+
+type RecipeIngredient {
+  ingredientId   String @db.ObjectId
+  ingredientName String
+  quantity       Float
+  unit           String
+}
+
+type OrderItemOption {
+  name       String
+  priceDelta Float  @default(0)
+}
+
+type OrderItem {
+  itemId    String            @db.ObjectId
+  name      String
+  quantity  Int
+  unitPrice Float
+  options   OrderItemOption[]
+  notes     String            @default("")
+}
+
+type SharedCartItem {
+  guestId   String
+  guestName String            @default("Guest")
+  itemId    String            @db.ObjectId
+  name      String
+  quantity  Int
+  unitPrice Float
+  options   OrderItemOption[]
+  notes     String            @default("")
+}
+
+type GameScores {
+  from Int @default(0)
+  to   Int @default(0)
+}
+
+type GameAnswer {
+  tableId       String   @db.ObjectId
+  questionIndex Int
+  choice        Int
+  correct       Boolean
+  answeredAt    DateTime @default(now())
+}
+
+type PushKeys {
+  p256dh String
+  auth   String
+}
+
+model PlatformAdmin {
+  id                String    @id @default(auto()) @map("_id") @db.ObjectId
+  name              String
+  email             String    @unique
+  passwordHash      String
+  active            Boolean   @default(true)
+  preferredLanguage String    @default("en")
+  lastLoginAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+model Restaurant {
+  id            String             @id @default(auto()) @map("_id") @db.ObjectId
+  name          String
+  slug          String             @unique
+  status        String             @default("trial")
+  contactName   String             @default("")
+  contactEmail  String             @default("")
+  phone         String             @default("")
+  city          String             @default("")
+  country       String             @default("")
+  plan          String             @default("Starter")
+  monthlyAmount Float              @default(0)
+  trialEndsAt   DateTime?
+  settings      RestaurantSettings
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  staff             Staff[]
+  tables            Table[]
+  menuItems         MenuItem[]
+  orders            Order[]
+  reviews           Review[]
+  invoices          HotelInvoice[]
+  gameInvites       GameInvite[]
+  pushSubscriptions PushSubscription[]
+  ingredients       Ingredient[]
+  waitlistEntries   WaitlistEntry[]
+  auditLogs         AuditLog[]
+
+  @@index([status])
+}
+
+model HotelInvoice {
+  id            String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId  String     @db.ObjectId
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  invoiceNumber String     @unique
+  amount        Float
+  currency      String     @default("INR")
+  status        String     @default("due")
+  method        String     @default("")
+  reference     String     @default("")
+  periodStart   DateTime?
+  periodEnd     DateTime?
+  dueAt         DateTime?
+  paidAt        DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([restaurantId, status, dueAt])
+}
+
+model Staff {
+  id                String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId      String     @db.ObjectId
+  restaurant        Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name              String
+  email             String
+  passwordHash      String
+  role              String     @default("staff")
+  active            Boolean    @default(true)
+  tokenVersion      Int        @default(0)
+  avatarUrl         String     @default("")
+  preferredLanguage String     @default("en")
+  lastLoginAt       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  pushSubscriptions PushSubscription[]
+
+  @@unique([restaurantId, email])
+  @@index([restaurantId])
+}
+
+model Table {
+  id                String           @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId      String           @db.ObjectId
+  restaurant        Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  publicCode        String           @unique
+  label             String
+  seats             Int
+  floor             String           @default("Main dining room")
+  positionX         Float            @default(10)
+  positionY         Float            @default(10)
+  status            String           @default("available")
+  mergedIntoTableId String?          @db.ObjectId
+  sharedCart        SharedCartItem[]
+  callAt            DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  orders            Order[]
+  reviews           Review[]
+  pushSubscriptions PushSubscription[]
+
+  @@unique([restaurantId, label])
+  @@index([restaurantId])
+}
+
+model MenuItem {
+  id             String             @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId   String             @db.ObjectId
+  restaurant     Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name           String
+  description    String             @default("")
+  category       String
+  price          Float
+  happyHourPrice Float?
+  availableFrom  String             @default("")
+  availableTo    String             @default("")
+  isCombo        Boolean            @default(false)
+  prepMinutes    Int                @default(12)
+  dietary        String[]
+  allergens      String[]
+  spiceLevel     String             @default("none")
+  portion        String             @default("")
+  options        MenuOption[]
+  recipe         RecipeIngredient[]
+  pairedItemIds  String[]
+  isAvailable    Boolean            @default(true)
+  station        String             @default("hot-line")
+  imageUrl       String             @default("")
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([restaurantId, category, isAvailable])
+}
+
+model Order {
+  id               String      @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId     String      @db.ObjectId
+  restaurant       Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tableId          String      @db.ObjectId
+  table            Table       @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  orderNumber      String
+  guestName        String      @default("Table guest")
+  items            OrderItem[]
+  subtotal         Float
+  tax              Float
+  tip              Float       @default(0)
+  total            Float
+  status           String      @default("received")
+  paymentStatus    String      @default("unpaid")
+  paymentMethod    String      @default("")
+  paymentReference String      @default("")
+  splitMode        String      @default("")
+  paidAt           DateTime?
+  servedAt         DateTime?
+  estimatedMinutes Int         @default(15)
+  station          String      @default("hot-line")
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([restaurantId, status, createdAt(sort: Desc)])
+  @@index([restaurantId, tableId, paymentStatus])
+}
+
+model Review {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tableId      String     @db.ObjectId
+  table        Table      @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  rating       Int
+  comment      String     @default("")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([restaurantId, createdAt(sort: Desc)])
+}
+
+model GameInvite {
+  id            String       @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId  String       @db.ObjectId
+  restaurant    Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  fromTableId   String       @db.ObjectId
+  toTableId     String       @db.ObjectId
+  game          String       @default("quick-trivia")
+  status        String       @default("pending")
+  questionIndex Int          @default(0)
+  reward        String       @default("")
+  scores        GameScores
+  answers       GameAnswer[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([restaurantId])
+}
+
+model PushSubscription {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  staffId      String?    @db.ObjectId
+  staff        Staff?     @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  tableId      String?    @db.ObjectId
+  table        Table?     @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  endpoint     String     @unique
+  keys         PushKeys
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([restaurantId])
+}
+
+model Ingredient {
+  id                String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId      String     @db.ObjectId
+  restaurant        Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name              String
+  unit              String     @default("g")
+  stock             Float      @default(0)
+  lowStockThreshold Float      @default(10)
+  costPerUnit       Float      @default(0)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId])
+}
+
+model WaitlistEntry {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  guestName    String
+  phone        String     @default("")
+  partySize    Int
+  notes        String     @default("")
+  status       String     @default("waiting")
+  notifiedAt   DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([restaurantId, status, createdAt])
+}
+
+model AuditLog {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  actorId      String?
+  actorName    String
+  actorRole    String
+  action       String
+  targetType   String
+  targetId     String     @default("")
+  details      String     @default("")
+  createdAt    DateTime   @default(now())
+
+  @@index([restaurantId, createdAt(sort: Desc)])
+}

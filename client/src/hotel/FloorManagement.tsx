@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Grid2X2, Plus, Users, X } from "lucide-react";
+import { Box, Check, Grid2X2, Plus, QrCode, RotateCcw, Users, X } from "lucide-react";
 import { apiFetch } from "../api";
 import { useLanguage } from "../i18n";
+import WaitlistPanel from "./WaitlistPanel";
 
 export type FloorTable = {
   id: number;
@@ -31,10 +32,12 @@ export default function FloorManagement({
   tables,
   onTablesChange,
   notify,
+  openQrs,
 }: {
   tables: FloorTable[];
   onTablesChange: (updater: (current: FloorTable[]) => FloorTable[]) => void;
   notify: (message: string) => void;
+  openQrs?: () => void;
 }) {
   const { t } = useLanguage();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -43,6 +46,12 @@ export default function FloorManagement({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [activeFloor, setActiveFloor] = useState("");
+  const [targetTableId, setTargetTableId] = useState("");
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
+  const [tilt, setTilt] = useState(58);
+  const [yaw, setYaw] = useState(-32);
+  const [zoom, setZoom] = useState(1);
+  const [orbiting, setOrbiting] = useState<{ x: number; y: number; tilt: number; yaw: number } | null>(null);
   const canEdit = roleCanEdit();
   const floors = useMemo(
     () => [...new Set(tables.map((table) => table.floor).filter(Boolean))],
@@ -195,19 +204,30 @@ export default function FloorManagement({
             Edit this hotel’s tables, room sections and live status.
           </p>
         </div>
-        {canEdit && (
-          <button
-            onClick={() => {
-              setError("");
-              setDraft({ ...emptyDraft, floor });
-              setAddOpen(true);
-            }}
-            className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white"
-          >
-            <Plus size={16} />
-            {t("floor.add")}
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {openQrs && (
+            <button
+              onClick={openQrs}
+              className="flex items-center gap-2 rounded-lg border border-ink/15 bg-white px-4 py-2.5 text-xs font-bold hover:bg-paper"
+            >
+              <QrCode size={15} />
+              Table QR codes
+            </button>
+          )}
+          {canEdit && (
+            <button
+              onClick={() => {
+                setError("");
+                setDraft({ ...emptyDraft, floor });
+                setAddOpen(true);
+              }}
+              className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white"
+            >
+              <Plus size={16} />
+              {t("floor.add")}
+            </button>
+          )}
+        </div>
       </header>
       {error && (
         <p
@@ -257,48 +277,243 @@ export default function FloorManagement({
                   </span>
                 ))}
               </div>
-              <select
-                aria-label="Floor section"
-                value={floor}
-                onChange={(event) => setActiveFloor(event.target.value)}
-                className="rounded-md border border-ink/10 bg-white px-3 py-2 text-xs font-semibold"
-              >
-                {floors.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </div>
-            <div
-              onDragOver={(event) => event.preventDefault()}
-              className="relative min-h-[440px] overflow-hidden rounded-lg border border-dashed border-ink/15 bg-[linear-gradient(#18332f08_1px,transparent_1px),linear-gradient(90deg,#18332f08_1px,transparent_1px)] bg-[size:32px_32px] sm:min-h-[520px]"
-            >
-              <span className="absolute left-3 top-3 text-[8px] font-bold tracking-[.16em] text-ink/35">
-                {floor.toUpperCase()}
-              </span>
-              {floorTables.map((table, index) => (
-                <button
-                  key={table.apiId || table.id}
-                  draggable={canEdit}
-                  onClick={() => setSelectedId(table.apiId || null)}
-                  onDragEnd={(event) => void moveTable(event, table)}
-                  style={{
-                    left: `${table.positionX || 10 + (index % 4) * 22}%`,
-                    top: `${table.positionY || 14 + Math.floor(index / 4) * 28}%`,
-                  }}
-                  className={`absolute flex min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-2 px-2 text-center shadow-sm ${color(table.state)} ${selectedId === table.apiId ? "ring-2 ring-moss ring-offset-2" : ""}`}
-                  aria-label={`${table.label}, ${table.seats} seats, ${table.state}`}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-lg border border-ink/10 bg-paper p-0.5 text-[11px] font-bold">
+                  <button
+                    onClick={() => setViewMode("2d")}
+                    className={`rounded-md px-2.5 py-1.5 ${viewMode === "2d" ? "bg-ink text-white" : "text-ink/60"}`}
+                  >
+                    2D Map
+                  </button>
+                  <button
+                    onClick={() => setViewMode("3d")}
+                    className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 ${viewMode === "3d" ? "bg-ink text-white" : "text-ink/60"}`}
+                  >
+                    <Box size={12} /> 3D Floor
+                  </button>
+                </div>
+                <select
+                  aria-label="Floor section"
+                  value={floor}
+                  onChange={(event) => setActiveFloor(event.target.value)}
+                  className="rounded-md border border-ink/10 bg-white px-3 py-2 text-xs font-semibold"
                 >
-                  <b className="text-[11px]">{table.label}</b>
-                  <span className="mt-0.5 flex items-center gap-1 text-[8px]">
-                    <Users size={10} />
-                    {table.seats}
-                  </span>
-                  {table.state === "Needs help" && (
-                    <i className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-coral" />
-                  )}
-                </button>
-              ))}
+                  {floors.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
+            {viewMode === "2d" ? (
+              <div
+                onDragOver={(event) => event.preventDefault()}
+                className="relative min-h-[340px] overflow-x-auto overflow-y-hidden rounded-lg border border-dashed border-ink/15 bg-[linear-gradient(#18332f08_1px,transparent_1px),linear-gradient(90deg,#18332f08_1px,transparent_1px)] bg-[size:32px_32px] sm:min-h-[520px]"
+              >
+                <span className="absolute left-3 top-3 text-[8px] font-bold tracking-[.16em] text-ink/35">
+                  {floor.toUpperCase()}
+                </span>
+                {floorTables.map((table, index) => (
+                  <button
+                    key={table.apiId || table.id}
+                    draggable={canEdit}
+                    onClick={() => setSelectedId(table.apiId || null)}
+                    onDragEnd={(event) => void moveTable(event, table)}
+                    style={{
+                      left: `${table.positionX || 10 + (index % 4) * 22}%`,
+                      top: `${table.positionY || 14 + Math.floor(index / 4) * 28}%`,
+                    }}
+                    className={`absolute flex min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-2 px-2 text-center shadow-sm ${color(table.state)} ${selectedId === table.apiId ? "ring-2 ring-moss ring-offset-2" : ""}`}
+                    aria-label={`${table.label}, ${table.seats} seats, ${table.state}`}
+                  >
+                    <b className="text-[11px]">{table.label}</b>
+                    <span className="mt-0.5 flex items-center gap-1 text-[8px]">
+                      <Users size={10} />
+                      {table.seats}
+                    </span>
+                    {table.state === "Needs help" && (
+                      <i className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-coral" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest("button")) return;
+                  setOrbiting({ x: e.clientX, y: e.clientY, tilt, yaw });
+                }}
+                onPointerMove={(e) => {
+                  if (!orbiting) return;
+                  setYaw(orbiting.yaw + (e.clientX - orbiting.x) * 0.35);
+                  setTilt(Math.max(25, Math.min(76, orbiting.tilt - (e.clientY - orbiting.y) * 0.25)));
+                }}
+                onPointerUp={() => setOrbiting(null)}
+                onPointerLeave={() => setOrbiting(null)}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  setZoom((z) => Math.max(0.65, Math.min(1.45, Number((z - e.deltaY * 0.001).toFixed(2)))));
+                }}
+                className="relative grid min-h-[360px] select-none place-items-center overflow-hidden rounded-lg border border-ink/10 bg-gradient-to-b from-[#e4ece4] via-[#eef3ed] to-[#d6e1d7] sm:min-h-[540px]"
+                style={{ perspective: "1000px", cursor: orbiting ? "grabbing" : "grab" }}
+              >
+                <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5 rounded-lg bg-white/90 px-2.5 py-1.5 text-[10px] font-semibold text-ink/75 shadow-sm backdrop-blur">
+                  <span className="hidden sm:inline">Drag to orbit · Scroll to zoom</span>
+                  <span className="sm:hidden">Drag 3D</span>
+                  <button
+                    onClick={() => setZoom((z) => Math.min(1.45, Number((z + 0.12).toFixed(2))))}
+                    className="rounded bg-paper px-1.5 py-0.5 text-[10px] font-bold hover:bg-leaf"
+                  >
+                    +
+                  </button>
+                  <button
+                    onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.12).toFixed(2))))}
+                    className="rounded bg-paper px-1.5 py-0.5 text-[10px] font-bold hover:bg-leaf"
+                  >
+                    −
+                  </button>
+                  <button
+                    onClick={() => { setTilt(58); setYaw(-32); setZoom(1); }}
+                    className="flex items-center gap-1 rounded bg-paper px-1.5 py-0.5 text-[9px] font-bold hover:bg-leaf"
+                  >
+                    <RotateCcw size={10} /> Reset
+                  </button>
+                </div>
+
+                {/* 3D Isometric Stage */}
+                <div
+                  style={{
+                    transform: `scale(${zoom}) rotateX(${tilt}deg) rotateZ(${yaw}deg)`,
+                    transformStyle: "preserve-3d",
+                    transition: orbiting ? "none" : "transform 220ms ease-out",
+                  }}
+                  className="relative h-[240px] w-[280px] rounded-xl border-2 border-ink/20 bg-[#f6f8f4] bg-[linear-gradient(#18332f0d_1px,transparent_1px),linear-gradient(90deg,#18332f0d_1px,transparent_1px)] bg-[size:28px_28px] shadow-[0_30px_50px_rgba(24,51,47,0.25)] sm:h-[340px] sm:w-[84%] sm:max-w-[540px]"
+                >
+                  {/* 3D Floor Slab Thickness (Front & Right Edges) */}
+                  <div
+                    style={{ transform: "rotateX(-90deg)", transformOrigin: "bottom" }}
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-[#b9c6ba]"
+                  />
+                  <div
+                    style={{ transform: "rotateY(90deg)", transformOrigin: "right" }}
+                    className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-[#a7b6a8]"
+                  />
+                  {/* Back & Left Architectural Walls */}
+                  <div
+                    style={{ transform: "rotateX(-90deg)", transformOrigin: "top" }}
+                    className="pointer-events-none absolute inset-x-0 top-0 h-14 border-b border-ink/10 bg-gradient-to-b from-[#e9efe8] to-[#f8faf7]"
+                  />
+                  <div
+                    style={{ transform: "rotateY(90deg)", transformOrigin: "left" }}
+                    className="pointer-events-none absolute inset-y-0 left-0 w-14 border-r border-ink/10 bg-gradient-to-r from-[#dfe7de] to-[#f5f8f4]"
+                  />
+
+                  <span className="absolute bottom-3 left-4 text-[9px] font-bold tracking-[.18em] text-ink/40">
+                    {floor.toUpperCase()} · 3D
+                  </span>
+
+                  {floorTables.map((table, index) => {
+                    const left = table.positionX || 16 + (index % 4) * 22;
+                    const top = table.positionY || 22 + Math.floor(index / 4) * 28;
+                    const chairCount = Math.min(8, Math.max(2, table.seats));
+                    const isSelected = selectedId === table.apiId;
+                    const sideColor =
+                      table.state === "Seated"
+                        ? "#285d50"
+                        : table.state === "Needs help"
+                          ? "#c2593f"
+                          : table.state === "Ready"
+                            ? "#a8c732"
+                            : "#cbd5cb";
+                    return (
+                      <button
+                        key={table.apiId || table.id}
+                        onClick={() => setSelectedId(table.apiId || null)}
+                        style={{
+                          left: `${left}%`,
+                          top: `${top}%`,
+                          transform: "translate(-50%, -50%)",
+                          transformStyle: "preserve-3d",
+                        }}
+                        className="group absolute h-14 w-14 focus:outline-none"
+                        aria-label={`3D ${table.label}, ${table.seats} seats, ${table.state}`}
+                      >
+                        {/* Floor Shadow */}
+                        <span
+                          style={{ transform: "translateZ(1px)" }}
+                          className="pointer-events-none absolute -inset-1 rounded-xl bg-ink/20 blur-[4px]"
+                        />
+
+                        {/* 3D Chairs with Seat + Upright Backrest */}
+                        {Array.from({ length: chairCount }).map((_, cIdx) => {
+                          const angle = (cIdx / chairCount) * Math.PI * 2;
+                          const cx = Math.cos(angle) * 38;
+                          const cy = Math.sin(angle) * 38;
+                          const deg = (angle * 180) / Math.PI + 90;
+                          return (
+                            <span
+                              key={cIdx}
+                              style={{
+                                transform: `translate(${cx}px, ${cy}px) rotateZ(${deg}deg) translateZ(10px)`,
+                                transformStyle: "preserve-3d",
+                              }}
+                              className="pointer-events-none absolute left-1/2 top-1/2 -ml-2 -mt-2 h-4 w-4 rounded-sm border border-ink/25 bg-[#f2f5f0] shadow-sm"
+                            >
+                              {/* Upright chair backrest */}
+                              <span
+                                style={{ transform: "rotateX(-90deg)", transformOrigin: "top" }}
+                                className="absolute inset-x-0 top-0 h-3 rounded-t-sm bg-[#2a4540]"
+                              />
+                            </span>
+                          );
+                        })}
+
+                        {/* Table Center Pedestal Leg */}
+                        <span
+                          style={{
+                            transform: "translateZ(10px) rotateX(-90deg)",
+                            transformOrigin: "center",
+                          }}
+                          className="pointer-events-none absolute left-1/2 top-1/2 -ml-1.5 -mt-3 h-6 w-3 bg-ink/65"
+                        />
+
+                        {/* 3D Extruded Tabletop Sides (Front, Back, Left, Right) */}
+                        <span
+                          style={{ transform: "translateZ(26px)", transformStyle: "preserve-3d" }}
+                          className={`relative flex h-14 w-14 flex-col items-center justify-center rounded-md border-2 shadow-md transition-transform group-hover:translate-y-[-2px] ${color(table.state)} ${isSelected ? "ring-2 ring-moss ring-offset-2" : ""}`}
+                        >
+                          {/* 4 Extruded Edges (6px thick tabletop) */}
+                          <span
+                            style={{ transform: "rotateX(-90deg)", transformOrigin: "bottom", background: sideColor }}
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-2.5"
+                          />
+                          <span
+                            style={{ transform: "rotateX(90deg)", transformOrigin: "top", background: sideColor }}
+                            className="pointer-events-none absolute inset-x-0 top-0 h-2.5 brightness-90"
+                          />
+                          <span
+                            style={{ transform: "rotateY(90deg)", transformOrigin: "right", background: sideColor }}
+                            className="pointer-events-none absolute inset-y-0 right-0 w-2.5 brightness-75"
+                          />
+                          <span
+                            style={{ transform: "rotateY(-90deg)", transformOrigin: "left", background: sideColor }}
+                            className="pointer-events-none absolute inset-y-0 left-0 w-2.5 brightness-95"
+                          />
+
+                          <b className="text-[10px] leading-tight">{table.label}</b>
+                          <span className="mt-0.5 flex items-center gap-0.5 text-[8px]">
+                            <Users size={9} />
+                            {table.seats}
+                          </span>
+                          {table.state === "Needs help" && (
+                            <i className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-coral" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
           <aside className="rounded-xl border border-ink/5 bg-white p-5 shadow-panel">
             {selected ? (
@@ -366,6 +581,81 @@ export default function FloorManagement({
                     <p className="m-0 text-[9px] text-ink/45">
                       Drag the table on the map to save its position.
                     </p>
+                    {tables.length > 1 && selected.apiId && (
+                      <div className="mt-3 space-y-2 border-t border-ink/10 pt-3">
+                        <label className="block text-[10px] font-bold">
+                          Transfer or merge into table
+                          <select
+                            value={targetTableId}
+                            onChange={(e) => setTargetTableId(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-ink/15 bg-white p-2 text-xs"
+                          >
+                            <option value="">Select destination table…</option>
+                            {tables
+                              .filter((tItem) => tItem.apiId && tItem.apiId !== selected.apiId)
+                              .map((tItem) => (
+                                <option key={tItem.apiId} value={tItem.apiId}>
+                                  {tItem.label} ({tItem.floor})
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            disabled={!targetTableId}
+                            onClick={async () => {
+                              try {
+                                const res = await apiFetch<{ movedOrders: number; source: Record<string, unknown>; target: Record<string, unknown> }>(
+                                  `/tables/${selected.apiId}/transfer`,
+                                  { method: "POST", token: token(), body: { targetTableId } },
+                                );
+                                onTablesChange((cur) =>
+                                  cur.map((tItem) =>
+                                    tItem.apiId === selected.apiId
+                                      ? mapTable(res.source)
+                                      : tItem.apiId === targetTableId
+                                        ? mapTable(res.target)
+                                        : tItem,
+                                  ),
+                                );
+                                notify(`Transferred ${res.movedOrders} order(s)`);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Transfer failed.");
+                              }
+                            }}
+                            className="flex-1 rounded-lg border border-ink/15 py-2 text-[10px] font-bold disabled:opacity-40"
+                          >
+                            Transfer
+                          </button>
+                          <button
+                            disabled={!targetTableId}
+                            onClick={async () => {
+                              try {
+                                const res = await apiFetch<{ combinedOrders: number; source: Record<string, unknown>; target: Record<string, unknown> }>(
+                                  `/tables/${selected.apiId}/merge`,
+                                  { method: "POST", token: token(), body: { targetTableId } },
+                                );
+                                onTablesChange((cur) =>
+                                  cur.map((tItem) =>
+                                    tItem.apiId === selected.apiId
+                                      ? mapTable(res.source)
+                                      : tItem.apiId === targetTableId
+                                        ? mapTable(res.target)
+                                        : tItem,
+                                  ),
+                                );
+                                notify(`Merged tables (${res.combinedOrders} order(s))`);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Merge failed.");
+                              }
+                            }}
+                            className="flex-1 rounded-lg bg-moss py-2 text-[10px] font-bold text-white disabled:opacity-40"
+                          >
+                            Merge bill
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="mt-5 space-y-3 text-xs">
@@ -443,6 +733,7 @@ export default function FloorManagement({
           </section>
         </div>
       )}
+      <WaitlistPanel notify={notify} />
     </div>
   );
 }
