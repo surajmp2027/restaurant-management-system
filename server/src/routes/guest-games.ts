@@ -96,17 +96,39 @@ router.get('/tables/:code/games/leaderboard', asyncRoute(async (req, res) => {
   return res.json({ leaderboard });
 }));
 
+router.get('/tables/:code/games/tables', asyncRoute(async (req, res) => {
+  const table = await prisma.table.findUnique({ where: { publicCode: param(req.params.code) } });
+  if (!table) return res.status(404).json({ error: 'Your table QR code is not valid.' });
+
+  const others = await prisma.table.findMany({
+    where: { restaurantId: table.restaurantId, id: { not: table.id } },
+    select: { id: true, label: true, floor: true },
+    orderBy: { label: 'asc' },
+  });
+  return res.json({ tables: others });
+}));
+
 router.post('/tables/:code/games/invites', asyncRoute(async (req, res) => {
   const from = await prisma.table.findUnique({ where: { publicCode: param(req.params.code) } });
   if (!from) return res.status(404).json({ error: 'Your table QR code is not valid.' });
 
-  const targetCode = String(req.body.targetCode || '');
+  const targetCode = String(req.body.targetCode || '').trim();
+  const targetTableId = String(req.body.targetTableId || '').trim();
+  const targetLabel = String(req.body.targetLabel || '').trim();
   const gameType = req.body.game === 'food-trivia' ? 'food-trivia' : 'quick-trivia';
-  const to = await prisma.table.findFirst({
-    where: { publicCode: targetCode, restaurantId: from.restaurantId },
-  });
+
+  let to = null;
+  if (targetTableId && isValidObjectId(targetTableId)) {
+    to = await prisma.table.findFirst({ where: { id: targetTableId, restaurantId: from.restaurantId } });
+  } else if (targetLabel) {
+    const allTables = await prisma.table.findMany({ where: { restaurantId: from.restaurantId } });
+    to = allTables.find((t) => t.label.toLowerCase() === targetLabel.toLowerCase()) || null;
+  } else if (targetCode) {
+    to = await prisma.table.findFirst({ where: { publicCode: targetCode, restaurantId: from.restaurantId } });
+  }
+
   if (!to || to.id === from.id) {
-    return res.status(400).json({ error: 'Enter a different table code from this restaurant.' });
+    return res.status(400).json({ error: 'Choose a different table number from this restaurant.' });
   }
 
   const session = await prisma.gameInvite.create({

@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
+import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { publicMenuRoom, restaurantRoom } from '../realtime/socket.js';
 
@@ -285,6 +286,7 @@ router.delete(
 
 router.post(
   '/',
+  requireModulePermission('Menu'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(createMenuSchema),
   asyncRoute(async (req, res) => {
@@ -324,6 +326,23 @@ router.patch(
     const io = req.app.get('io') as SocketServer;
     io.to(restaurantRoom(req.auth!.restaurantId)).to(publicMenuRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
     return res.json({ item: payload });
+  }),
+);
+
+router.delete(
+  '/:id',
+  requireModulePermission('Menu'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  asyncRoute(async (req, res) => {
+    const id = param(req.params.id);
+    if (!isValidObjectId(id)) return res.status(404).json({ error: 'Menu item not found.' });
+    const existing = await prisma.menuItem.findFirst({
+      where: { id, restaurantId: req.auth!.restaurantId },
+      select: { id: true },
+    });
+    if (!existing) return res.status(404).json({ error: 'Menu item not found.' });
+    await prisma.menuItem.delete({ where: { id: existing.id } });
+    return res.json({ ok: true });
   }),
 );
 

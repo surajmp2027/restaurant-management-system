@@ -5,14 +5,19 @@ import { PaginationBar, usePagination } from '../components/Pagination';
 
 type MenuOptionChoice = { name: string; priceDelta: number };
 type MenuOptionGroup = { name: string; choices: MenuOptionChoice[] };
-type MenuItem = { _id: string; name: string; description: string; category: string; price: number; happyHourPrice?: number | null; availableFrom?: string; availableTo?: string; isCombo?: boolean; prepMinutes?: number; dietary: string[]; allergens: string[]; spiceLevel: string; portion: string; station: string; isAvailable: boolean; imageUrl?: string; options?: MenuOptionGroup[] };
-type Draft = { name: string; description: string; category: string; price: string; happyHourPrice: string; availableFrom: string; availableTo: string; isCombo: boolean; prepMinutes: string; dietary: string; allergens: string; spiceLevel: string; portion: string; station: string; isAvailable: boolean; options: MenuOptionGroup[] };
+type RecipeIngredient = { ingredientId: string; ingredientName: string; quantity: number; unit: string };
+type InventoryIngredient = { _id: string; name: string; unit: string; costPerUnit: number };
+type MenuItem = { _id: string; name: string; description: string; category: string; price: number; happyHourPrice?: number | null; availableFrom?: string; availableTo?: string; isCombo?: boolean; prepMinutes?: number; dietary: string[]; allergens: string[]; spiceLevel: string; portion: string; station: string; isAvailable: boolean; imageUrl?: string; options?: MenuOptionGroup[]; recipe?: RecipeIngredient[] };
+type Draft = { name: string; description: string; category: string; price: string; happyHourPrice: string; availableFrom: string; availableTo: string; isCombo: boolean; prepMinutes: string; dietary: string; allergens: string; spiceLevel: string; portion: string; station: string; isAvailable: boolean; options: MenuOptionGroup[]; recipe: RecipeIngredient[] };
 const DEFAULT_CATEGORIES = ['Small plates', 'Mains', 'Desserts', 'Drinks'];
-const emptyDraft: Draft = { name: '', description: '', category: 'Small plates', price: '', happyHourPrice: '', availableFrom: '', availableTo: '', isCombo: false, prepMinutes: '12', dietary: '', allergens: '', spiceLevel: 'none', portion: '1 serving', station: 'hot-line', isAvailable: true, options: [] };
+const emptyDraft: Draft = { name: '', description: '', category: 'Small plates', price: '', happyHourPrice: '', availableFrom: '', availableTo: '', isCombo: false, prepMinutes: '12', dietary: '', allergens: '', spiceLevel: 'none', portion: '1 serving', station: 'hot-line', isAvailable: true, options: [], recipe: [] };
 const inr = (amount: number) => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 
 export default function MenuManagement() {
   const [items, setItems] = useState<MenuItem[]>([]);
+  const [ingredientsList, setIngredientsList] = useState<InventoryIngredient[]>([]);
+  const [recipePickId, setRecipePickId] = useState('');
+  const [recipePickQty, setRecipePickQty] = useState('50');
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [stations, setStations] = useState<string[]>(['hot-line', 'grill', 'bar', 'dessert']);
   const [category, setCategory] = useState('All items');
@@ -34,8 +39,12 @@ export default function MenuManagement() {
   const load = async () => {
     setLoading(true);
     try {
-      const data = await apiFetch<{ items: MenuItem[]; categories?: string[]; stations?: string[] }>('/menu', { token });
+      const [data, invData] = await Promise.all([
+        apiFetch<{ items: MenuItem[]; categories?: string[]; stations?: string[] }>('/menu', { token }),
+        apiFetch<{ ingredients: InventoryIngredient[] }>('/inventory', { token }).catch(() => ({ ingredients: [] as InventoryIngredient[] })),
+      ]);
       setItems(data.items);
+      setIngredientsList(invData.ingredients || []);
       if (data.categories && data.categories.length > 0) setCategories(data.categories);
       if (data.stations && data.stations.length > 0) setStations(data.stations);
       setError('');
@@ -106,8 +115,22 @@ export default function MenuManagement() {
         name: g.name,
         choices: (g.choices || []).map((c) => ({ name: c.name, priceDelta: Number(c.priceDelta || 0) })),
       })),
+      recipe: (item.recipe || []).map((r) => ({ ...r })),
     });
     setImage(null); setError('');
+  };
+  const deleteDish = async () => {
+    if (!editing) return;
+    if (!window.confirm(`Delete "${editing.name}" from the menu?`)) return;
+    try {
+      await apiFetch(`/menu/${editing._id}`, { method: 'DELETE', token });
+      setItems((cur) => cur.filter((entry) => entry._id !== editing._id));
+      setEditing(null);
+      setEditorOpen(false);
+      setNotice('Menu item deleted');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Menu item could not be deleted.');
+    }
   };
   const save = async () => {
     const cleanedOptions = draft.options
@@ -212,7 +235,62 @@ export default function MenuManagement() {
           </div>
         )}
       </div>
-    </div>{error && <p role="alert" className="mt-3 rounded-lg bg-orange-50 p-3 text-xs text-coral">{error}</p>}<footer className="mt-5 flex justify-end gap-2"><button onClick={() => { setEditorOpen(false); setEditing(null); setDraft(emptyDraft); }} className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold">Cancel</button><button onClick={() => void save()} className="rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white">Save dish</button></footer></section></div>}
+      <div className="rounded-xl border border-ink/10 bg-paper/50 p-3.5 sm:col-span-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-moss">Recipe &amp; Food Costing</p>
+            <p className="m-0 text-[10px] text-ink/55">Link inventory ingredients so Reports calculates profit automatically.</p>
+          </div>
+          {draft.recipe.length > 0 && (
+            <span className="rounded-full bg-leaf px-2.5 py-1 text-[10px] font-bold text-moss">
+              Est. cost: {inr(draft.recipe.reduce((sum, r) => {
+                const ing = ingredientsList.find((i) => i._id === r.ingredientId);
+                return sum + (ing ? ing.costPerUnit * r.quantity : 0);
+              }, 0))}
+            </span>
+          )}
+        </div>
+        {ingredientsList.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <select value={recipePickId} onChange={(e) => setRecipePickId(e.target.value)} className="flex-1 rounded-lg border border-ink/15 bg-white px-2.5 py-1.5 text-xs">
+              <option value="">Choose ingredient…</option>
+              {ingredientsList.map((ing) => (
+                <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit} · ₹{ing.costPerUnit}/{ing.unit})</option>
+              ))}
+            </select>
+            <input type="number" min={0.01} step="0.1" value={recipePickQty} onChange={(e) => setRecipePickQty(e.target.value)} className="w-24 rounded-lg border border-ink/15 bg-white px-2.5 py-1.5 text-xs" placeholder="Qty" />
+            <button
+              type="button"
+              onClick={() => {
+                const ing = ingredientsList.find((i) => i._id === recipePickId);
+                const qty = Number(recipePickQty);
+                if (!ing || !Number.isFinite(qty) || qty <= 0) return;
+                setDraft((d) => ({
+                  ...d,
+                  recipe: [...d.recipe.filter((r) => r.ingredientId !== ing._id), { ingredientId: ing._id, ingredientName: ing.name, quantity: qty, unit: ing.unit }],
+                }));
+                setRecipePickId('');
+              }}
+              className="rounded-lg bg-ink px-3 py-1.5 text-[10px] font-bold text-white"
+            >
+              + Add
+            </button>
+          </div>
+        ) : (
+          <p className="mb-0 mt-2 text-[10px] text-ink/50">Add ingredients in Inventory &amp; costing first to link recipes.</p>
+        )}
+        {draft.recipe.length > 0 && (
+          <div className="mt-2.5 space-y-1.5">
+            {draft.recipe.map((r) => (
+              <div key={r.ingredientId} className="flex items-center justify-between rounded-lg border border-ink/10 bg-white px-3 py-1.5 text-xs">
+                <span><b>{r.ingredientName}</b> · {r.quantity} {r.unit}</span>
+                <button type="button" onClick={() => setDraft((d) => ({ ...d, recipe: d.recipe.filter((x) => x.ingredientId !== r.ingredientId) }))} aria-label="Remove ingredient" className="text-ink/45 hover:text-coral"><X size={14} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>{error && <p role="alert" className="mt-3 rounded-lg bg-orange-50 p-3 text-xs text-coral">{error}</p>}<footer className="mt-5 flex flex-wrap items-center justify-between gap-2">{editing ? <button type="button" onClick={() => void deleteDish()} className="flex items-center gap-1.5 rounded-lg border border-coral/30 px-3.5 py-2.5 text-xs font-bold text-coral hover:bg-orange-50"><Trash2 size={14} />Delete dish</button> : <span />}<div className="flex gap-2"><button onClick={() => { setEditorOpen(false); setEditing(null); setDraft(emptyDraft); }} className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold">Cancel</button><button onClick={() => void save()} className="rounded-lg bg-ink px-4 py-2.5 text-xs font-bold text-white">Save dish</button></div></footer></section></div>}
     {catManagerOpen && (
       <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-3">
         <section className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl sm:p-6">

@@ -1,15 +1,19 @@
-import PlatformApp from './platform/PlatformApp';
-import GuestApp from './guest/GuestApp';
-import HotelWebsite from './site/HotelWebsite';
-import { Workspace } from './App';
+import { lazy, Suspense } from 'react';
 import { LanguageProvider } from './i18n';
 import { ThemeProvider } from './theme';
+
+const PlatformApp = lazy(() => import('./platform/PlatformApp'));
+const GuestApp = lazy(() => import('./guest/GuestApp'));
+const HotelWebsite = lazy(() => import('./site/HotelWebsite'));
+const Workspace = lazy(() => import('./App').then((m) => ({ default: m.Workspace })));
 
 export default function RootApp() {
   return (
     <ThemeProvider>
       <LanguageProvider>
-        <RoutedApp />
+        <Suspense fallback={<div className="grid min-h-screen place-items-center text-xs font-semibold">Loading…</div>}>
+          <RoutedApp />
+        </Suspense>
       </LanguageProvider>
     </ThemeProvider>
   );

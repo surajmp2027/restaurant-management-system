@@ -5,12 +5,13 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, serializeOrder } from '../lib/serializers.js';
+import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom, tableRoom } from '../realtime/socket.js';
 
 const router = Router();
 
-router.get('/billing/open', asyncRoute(async (req, res) => {
+router.get('/billing/open', requireModulePermission('Billing'), asyncRoute(async (req, res) => {
   const orders = await prisma.order.findMany({
     where: {
       restaurantId: req.auth!.restaurantId,

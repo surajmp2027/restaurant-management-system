@@ -1433,7 +1433,30 @@ function OrderList({
               )}
             </div>
 
-            <footer className="mt-5 flex gap-2">
+            <footer className="mt-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const win = window.open("", "_blank", "width=380,height=600");
+                  if (!win) return;
+                  const linesHtml = (selectedOrder.rawItems || [])
+                    .map(
+                      (i) =>
+                        `<div style="margin:6px 0;"><b>${i.quantity}x ${i.name}</b>${
+                          i.options?.length ? `<div style="font-size:11px;color:#555;">${i.options.map((o) => o.name).join(", ")}</div>` : ""
+                        }${i.notes ? `<div style="font-size:11px;font-style:italic;">Note: ${i.notes}</div>` : ""}</div>`,
+                    )
+                    .join("");
+                  win.document.write(
+                    `<html><body style="font-family:monospace;padding:16px;"><h3 style="margin:0;">KOT · ${selectedOrder.id}</h3><p style="margin:4px 0;">${selectedOrder.table} · ${selectedOrder.station || "hot-line"}</p><p style="margin:4px 0;font-size:11px;">${new Date().toLocaleString()}</p><hr/>${linesHtml || `<p>${selectedOrder.items}</p>`}<hr/><p><b>Total: ${inr(selectedOrder.amount)}</b></p></body></html>`,
+                  );
+                  win.document.close();
+                  win.print();
+                }}
+                className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold hover:bg-paper"
+              >
+                Print KOT
+              </button>
               {selectedOrder.status !== "Served" && (
                 <button
                   onClick={() => progress(selectedOrder.id)}

@@ -11,6 +11,7 @@ import { resolveAssignedStaffIdsForTable } from '../lib/staff-permissions.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
+import { getActiveTableReservation } from './waitlist.js';
 import { publicSiteRoom, restaurantRoom, tableRoom } from '../realtime/socket.js';
 
 const router = Router();
@@ -155,6 +156,13 @@ router.delete('/tables/:code/cart', asyncRoute(async (req, res) => {
 router.post('/tables/:code/orders', orderLimiter, validateBody(createOrderSchema), asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
+
+  const reservation = await getActiveTableReservation(table.restaurantId, table.id);
+  if (reservation) {
+    return res.status(403).json({
+      error: `${table.label} is reserved (${reservation.reservedFrom}–${reservation.reservedTo}) for ${reservation.guestName}. Ask staff to seat your party.`,
+    });
+  }
 
   const requestedItems = req.body.items as Array<{
     itemId: string;

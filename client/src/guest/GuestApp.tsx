@@ -90,7 +90,7 @@ export default function GuestApp() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [category, setCategory] = useState("All");
-  const [cart, setCart] = useState<Record<string, number>>({});
+  const [cartLines, setCartLines] = useState<{ key: string; itemId: string; options: { name: string; priceDelta: number }[]; quantity: number }[]>([]);
   const [activeTab, setActiveTab] = useState<"Menu" | "Rewards" | "Games">(
     "Menu",
   );
@@ -201,19 +201,41 @@ export default function GuestApp() {
   const visibleMenu = menu.filter(
     (item) => category === "All" || item.category === category,
   );
-  const count = Object.values(cart).reduce(
-    (sum, quantity) => sum + quantity,
-    0,
-  );
-  const itemPrice = (item: MenuItem) => {
+  const cartKey = (itemId: string, opts: { name: string; priceDelta: number }[]) =>
+    `${itemId}::${[...opts].map((o) => o.name).sort().join("|")}`;
+  const itemCartQty = (itemId: string) =>
+    cartLines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.quantity, 0);
+  const addCartLine = (item: MenuItem, opts: { name: string; priceDelta: number }[], delta = 1) => {
+    const key = cartKey(item._id, opts);
+    setCartLines((cur) => {
+      const idx = cur.findIndex((l) => l.key === key);
+      if (idx >= 0) {
+        const nextQty = cur[idx].quantity + delta;
+        return nextQty <= 0 ? cur.filter((l) => l.key !== key) : cur.map((l, i) => (i === idx ? { ...l, quantity: nextQty } : l));
+      }
+      return delta > 0 ? [...cur, { key, itemId: item._id, options: opts, quantity: delta }] : cur;
+    });
+  };
+  const adjustCartLine = (key: string, delta: number) => {
+    setCartLines((cur) =>
+      cur
+        .map((l) => (l.key === key ? { ...l, quantity: l.quantity + delta } : l))
+        .filter((l) => l.quantity > 0),
+    );
+  };
+  const count = cartLines.reduce((sum, l) => sum + l.quantity, 0);
+  const itemPrice = (item: MenuItem, opts = selectedOptions[item._id] || []) => {
     const base = item.effectivePrice ?? item.price;
-    const delta = (selectedOptions[item._id] || []).reduce((s, o) => s + (o.priceDelta || 0), 0);
+    const delta = opts.reduce((s, o) => s + (o.priceDelta || 0), 0);
     return base + delta;
   };
   const subtotal = useMemo(
     () =>
-      menu.reduce((sum, item) => sum + itemPrice(item) * (cart[item._id] || 0), 0),
-    [cart, menu, selectedOptions],
+      cartLines.reduce((sum, line) => {
+        const item = menu.find((m) => m._id === line.itemId);
+        return item ? sum + itemPrice(item, line.options) * line.quantity : sum;
+      }, 0),
+    [cartLines, menu],
   );
   const openOrders = orders.filter(
     (order) => order.status !== "cancelled" && order.status !== "paid",
@@ -230,15 +252,15 @@ export default function GuestApp() {
 
   const submitOrder = async () => {
     try {
-      const items = Object.entries(cart)
-        .filter(([, quantity]) => quantity > 0)
-        .map(([itemId, quantity]) => ({ itemId, quantity, options: selectedOptions[itemId] || [] }));
+      const items = cartLines
+        .filter((l) => l.quantity > 0)
+        .map((l) => ({ itemId: l.itemId, quantity: l.quantity, options: l.options }));
       const result = await apiFetch<{ order: GuestOrder }>(
         "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
         { method: "POST", body: { items, tip } },
       );
       setOrders((current) => [result.order, ...current]);
-      setCart({});
+      setCartLines([]);
       setConfirmOrder(false);
       setTip(0);
       notify(`${result.order.orderNumber} sent to the kitchen`);
@@ -335,17 +357,18 @@ export default function GuestApp() {
       );
     }
   };
-  const inviteTable = async () => {
-    const response = window.prompt(
-      "Enter another table’s QR code to invite them to quick trivia.",
-    );
-    if (!response) return;
-    const targetCode =
-      response.split("/").filter(Boolean).pop() || response.trim();
+  const inviteTable = async (targetTableId: string, targetLabel: string) => {
+    if (!targetTableId && !targetLabel.trim()) {
+      notify("Select or enter a table number to invite.");
+      return;
+    }
     try {
       await apiFetch(
         `/public/tables/${encodeURIComponent(tableCode)}/games/invites`,
-        { method: "POST", body: { targetCode } },
+        {
+          method: "POST",
+          body: targetTableId ? { targetTableId } : { targetLabel: targetLabel.trim() },
+        },
       );
       notify("Trivia invite sent to the other table.");
     } catch (requestError) {
@@ -568,6 +591,32 @@ export default function GuestApp() {
               <span>Ask staff to collect cash</span>
               <ArrowRight size={15} />
             </button>
+            <button
+              onClick={() => {
+                const lines = [
+                  `${restaurant.name} — ${table.label}`,
+                  `Date: ${new Date().toLocaleString()}`,
+                  `--------------------------------`,
+                  ...orders.map((o) => `${o.orderNumber} (${o.status}): ${formatMoney(o.total)}`),
+                  `--------------------------------`,
+                  `Subtotal: ${formatMoney(billSubtotal)}`,
+                  `Tax: ${formatMoney(taxEstimate)}`,
+                  `Tips: ${formatMoney(tipTotal)}`,
+                  `Total: ${formatMoney(billSubtotal + taxEstimate + tipTotal)}`,
+                ].join("\n");
+                const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${table.label.replace(/\s+/g, "-")}-receipt.txt`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="flex w-full items-center justify-between rounded-lg border border-ink/15 bg-white p-3.5 text-xs font-bold"
+            >
+              <span>Download receipt</span>
+              <ChevronRight size={15} />
+            </button>
           </div>
           <button
             onClick={() => setReviewOpen((open) => !open)}
@@ -773,7 +822,7 @@ export default function GuestApp() {
                   {recommendations.map((rec) => (
                     <button
                       key={rec._id}
-                      onClick={() => setCart((c) => ({ ...c, [rec._id]: (c[rec._id] || 0) + 1 }))}
+                      onClick={() => addCartLine(rec, [], 1)}
                       className="shrink-0 rounded-xl border border-ink/10 bg-white px-3 py-2 text-left text-[11px]"
                     >
                       <b className="block">{rec.name}</b>
@@ -881,28 +930,28 @@ export default function GuestApp() {
                     </button>
                   </div>
                   <div className="flex flex-col items-end justify-end gap-1">
-                    {cart[item._id] ? (
+                    {itemCartQty(item._id) > 0 ? (
                       <>
                         <div className="flex items-center gap-2 rounded-lg border border-ink/10 px-2 py-1">
                           <button
-                            onClick={() =>
-                              setCart((current) => ({
-                                ...current,
-                                [item._id]: Math.max(0, current[item._id] - 1),
-                              }))
-                            }
+                            onClick={() => {
+                              const lastLine = [...cartLines].reverse().find((l) => l.itemId === item._id);
+                              if (lastLine) adjustCartLine(lastLine.key, -1);
+                            }}
                             aria-label="Remove"
                           >
                             −
                           </button>
-                          <b className="text-xs">{cart[item._id]}</b>
+                          <b className="text-xs">{itemCartQty(item._id)}</b>
                           <button
-                            onClick={() =>
-                              setCart((current) => ({
-                                ...current,
-                                [item._id]: current[item._id] + 1,
-                              }))
-                            }
+                            onClick={() => {
+                              if (item.options && item.options.length > 0) {
+                                setSelectedOptions((cur) => ({ ...cur, [item._id]: [] }));
+                                setOptionItem(item);
+                              } else {
+                                addCartLine(item, [], 1);
+                              }
+                            }}
                             aria-label="Add"
                           >
                             +
@@ -910,12 +959,13 @@ export default function GuestApp() {
                         </div>
                         {item.options && item.options.length > 0 && (
                           <button
-                            onClick={() => setOptionItem(item)}
+                            onClick={() => {
+                              setSelectedOptions((cur) => ({ ...cur, [item._id]: [] }));
+                              setOptionItem(item);
+                            }}
                             className="text-[9px] font-bold text-moss underline"
                           >
-                            {(selectedOptions[item._id] || []).length > 0
-                              ? `Customize (${selectedOptions[item._id].length})`
-                              : "Customize"}
+                            + Add variant
                           </button>
                         )}
                       </>
@@ -924,9 +974,10 @@ export default function GuestApp() {
                         <button
                           onClick={() => {
                             if (item.options && item.options.length > 0) {
+                              setSelectedOptions((cur) => ({ ...cur, [item._id]: [] }));
                               setOptionItem(item);
                             } else {
-                              setCart((current) => ({ ...current, [item._id]: 1 }));
+                              addCartLine(item, [], 1);
                               void syncSharedItem(item, 1);
                             }
                           }}
@@ -970,7 +1021,7 @@ export default function GuestApp() {
             game={game}
             table={table}
             tableCode={tableCode}
-            onInvite={() => void inviteTable()}
+            onInvite={(tid, tlabel) => void inviteTable(tid, tlabel)}
             onAnswer={(choice) => void answerQuestion(choice)}
             notify={notify}
           />
@@ -1025,14 +1076,14 @@ export default function GuestApp() {
             </div>
             <button
               onClick={() => {
-                const nextQty = cart[optionItem._id] ? cart[optionItem._id] : 1;
-                setCart((cur) => ({ ...cur, [optionItem._id]: nextQty }));
-                void syncSharedItem(optionItem, nextQty);
+                const chosen = selectedOptions[optionItem._id] || [];
+                addCartLine(optionItem, chosen, 1);
+                void syncSharedItem(optionItem, itemCartQty(optionItem._id) + 1);
                 setOptionItem(null);
               }}
               className="mt-5 w-full rounded-lg bg-ink py-3 text-xs font-bold text-white"
             >
-              {cart[optionItem._id] ? "Update item" : "Add to order"} · {formatMoney(itemPrice(optionItem))}
+              Add to order · {formatMoney(itemPrice(optionItem))}
             </button>
           </section>
         </div>
@@ -1073,30 +1124,31 @@ export default function GuestApp() {
               Your order goes straight to the kitchen. You can add more any
               time.
             </p>
-            <div className="my-4 space-y-2 border-y border-ink/10 py-4">
-              {Object.entries(cart)
-                .filter(([, quantity]) => quantity > 0)
-                .map(([id, quantity]) => {
-                  const item = menu.find((entry) => entry._id === id);
-                  const opts = selectedOptions[id] || [];
-                  return (
-                    item && (
-                      <div key={id} className="text-xs">
-                        <p className="m-0 flex justify-between">
-                          <span>
-                            {quantity}× {item.name}
-                          </span>
-                          <b>{formatMoney(itemPrice(item) * quantity)}</b>
-                        </p>
-                        {opts.length > 0 && (
-                          <p className="m-0 mt-0.5 text-[10px] text-ink/55">
-                            {opts.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${formatMoney(o.priceDelta)})` : ""}`).join(", ")}
-                          </p>
-                        )}
+            <div className="my-4 max-h-60 space-y-2.5 overflow-y-auto border-y border-ink/10 py-4">
+              {cartLines.map((line) => {
+                const item = menu.find((entry) => entry._id === line.itemId);
+                if (!item) return null;
+                return (
+                  <div key={line.key} className="text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 flex-1 truncate font-semibold">
+                        {item.name}
+                      </span>
+                      <div className="flex items-center gap-1.5 rounded border border-ink/15 px-1.5 py-0.5">
+                        <button type="button" onClick={() => adjustCartLine(line.key, -1)} aria-label="Decrease">−</button>
+                        <b className="text-[11px]">{line.quantity}</b>
+                        <button type="button" onClick={() => adjustCartLine(line.key, 1)} aria-label="Increase">+</button>
                       </div>
-                    )
-                  );
-                })}
+                      <b className="w-16 text-right">{formatMoney(itemPrice(item, line.options) * line.quantity)}</b>
+                    </div>
+                    {line.options.length > 0 && (
+                      <p className="m-0 mt-0.5 text-[10px] text-ink/55">
+                        {line.options.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${formatMoney(o.priceDelta)})` : ""}`).join(", ")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
               <p className="m-0 flex justify-between border-t border-ink/5 pt-2 text-xs font-bold">
                 <span>Subtotal</span>
                 <b>{formatMoney(subtotal)}</b>
@@ -1195,7 +1247,7 @@ function GuestGames({
   game: GameSession | null;
   table: TableInfo;
   tableCode: string;
-  onInvite: () => void;
+  onInvite: (targetTableId: string, targetLabel: string) => void;
   onAnswer: (choice: number) => void;
   notify: (msg: string) => void;
 }) {
@@ -1203,6 +1255,9 @@ function GuestGames({
   const [spinning, setSpinning] = useState(false);
   const [wheelAngle, setWheelAngle] = useState(0);
   const [leaderboard, setLeaderboard] = useState<{ tableId: string; label: string; score: number }[]>([]);
+  const [otherTables, setOtherTables] = useState<{ id: string; label: string; floor: string }[]>([]);
+  const [targetTableId, setTargetTableId] = useState("");
+  const [targetLabel, setTargetLabel] = useState("");
 
   useEffect(() => {
     apiFetch<{ leaderboard: { tableId: string; label: string; score: number }[] }>(
@@ -1211,6 +1266,17 @@ function GuestGames({
       .then((res) => setLeaderboard(res.leaderboard))
       .catch(() => undefined);
   }, [tableCode, game?.status]);
+
+  useEffect(() => {
+    apiFetch<{ tables: { id: string; label: string; floor: string }[] }>(
+      `/public/tables/${encodeURIComponent(tableCode)}/games/tables`,
+    )
+      .then((res) => {
+        setOtherTables(res.tables || []);
+        if (res.tables?.length) setTargetTableId(res.tables[0].id);
+      })
+      .catch(() => undefined);
+  }, [tableCode]);
 
   const spinWheel = async () => {
     if (spinning) return;
@@ -1283,29 +1349,48 @@ function GuestGames({
         </div>
 
         {!game || game.status === "pending" ? (
-          <>
-            <p className="mx-auto max-w-xs text-sm leading-6 text-ink/55">
-              Challenge another table to quick trivia. Both tables play five
-              questions live.
+          <div className="space-y-3 rounded-xl bg-white p-4 shadow-panel">
+            <p className="m-0 text-xs leading-5 text-ink/65">
+              Challenge another table to quick trivia. Both tables play five questions live.
             </p>
+            {otherTables.length > 0 ? (
+              <select
+                value={targetTableId}
+                onChange={(e) => setTargetTableId(e.target.value)}
+                className="w-full rounded-lg border border-ink/15 bg-white px-3 py-2.5 text-xs font-semibold"
+              >
+                {otherTables.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} ({t.floor})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={targetLabel}
+                onChange={(e) => setTargetLabel(e.target.value)}
+                placeholder="Enter table number (e.g. table-2)"
+                className="w-full rounded-lg border border-ink/15 px-3 py-2.5 text-xs"
+              />
+            )}
             <button
-              onClick={onInvite}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-4 py-3 text-xs font-bold text-white"
+              onClick={() => onInvite(targetTableId, targetLabel)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-4 py-3 text-xs font-bold text-white"
             >
-              Invite another table <ArrowRight size={15} />
+              Invite selected table <ArrowRight size={15} />
             </button>
             {game?.status === "pending" && (
-              <p className="mt-4 text-xs font-semibold text-moss">
+              <p className="m-0 text-xs font-semibold text-moss">
                 Waiting for the other table to accept…
               </p>
             )}
-          </>
+          </div>
         ) : game.status === "completed" ? (
           <>
             <p className="mt-4 text-xs text-ink/55">Final score</p>
             <b className="mt-1 block font-display text-4xl">{score}</b>
             <button
-              onClick={onInvite}
+              onClick={() => onInvite(targetTableId, targetLabel)}
               className="mt-5 rounded-lg bg-ink px-4 py-3 text-xs font-bold text-white"
             >
               Play another round

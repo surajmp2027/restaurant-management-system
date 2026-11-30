@@ -1,3 +1,4 @@
+import type { NextFunction, Request, Response } from 'express';
 import { prisma } from './prisma.js';
 
 export const ALL_MODULE_PERMISSIONS = [
@@ -185,4 +186,20 @@ export async function resolveAssignedStaffIdsForTable(
     if (hasTable || hasFloor) matched.push(s.id);
   }
   return matched;
+}
+
+export function requireModulePermission(module: ModulePermission) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.auth) return res.status(401).json({ error: 'Unauthorized' });
+      if (['hotel-superadmin', 'admin'].includes(req.auth.role)) return next();
+      const perms = await getStaffPermissions(req.auth.id, req.auth.role);
+      if (!perms.includes(module)) {
+        return res.status(403).json({ error: `Access to ${module} is not enabled for your account.` });
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
 }

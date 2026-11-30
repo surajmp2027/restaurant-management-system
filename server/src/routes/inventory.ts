@@ -5,6 +5,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
+import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 
 const router = Router();
@@ -67,6 +68,7 @@ router.get('/', asyncRoute(async (req, res) => {
 
 router.post(
   '/',
+  requireModulePermission('Inventory'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(createIngredientSchema),
   asyncRoute(async (req, res) => {
@@ -97,6 +99,7 @@ router.post(
 
 router.patch(
   '/:id',
+  requireModulePermission('Inventory'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'kitchen'),
   validateBody(updateIngredientSchema),
   asyncRoute(async (req, res) => {
@@ -156,6 +159,7 @@ router.get('/:id/audits', asyncRoute(async (req, res) => {
 
 router.delete(
   '/:id',
+  requireModulePermission('Inventory'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   asyncRoute(async (req, res) => {
     const id = param(req.params.id);
