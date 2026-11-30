@@ -38,6 +38,18 @@ html.dark .bg-amber-50\/30 { background-color: rgba(217, 119, 6, 0.14) !importan
 html.dark .bg-orange-50\/40,
 html.dark .bg-orange-50,
 html.dark .bg-orange-100 { background-color: rgba(231, 111, 81, 0.18) !important; }
+html.dark .bg-lime-100 { background-color: rgba(132, 204, 22, 0.18) !important; }
+html.dark .bg-rose-100 { background-color: rgba(244, 63, 94, 0.18) !important; }
+
+.floor-grid-2d {
+  background-image: linear-gradient(#18332f14 1px, transparent 1px), linear-gradient(90deg, #18332f14 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+html.dark .floor-grid-2d {
+  background-image: linear-gradient(rgba(230, 239, 233, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(230, 239, 233, 0.1) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
 html.dark .text-amber-700 { color: #fbbf24 !important; }
 html.dark .text-coral { color: #ff8a6b !important; }
 html.dark .text-ink { color: #e6efe9 !important; }
@@ -64,5 +76,24 @@ html.dark textarea {
 html.dark .bg-ink { background-color: #285d50 !important; color: #ffffff !important; }
 html.dark .text-moss { color: #9ae6b4 !important; }
 html.dark .bg-moss { background-color: #2f7362 !important; }
+html.dark .bg-\[\#f3f6f2\],
+html.dark .bg-\[\#f3f6f2\]\/60 { background-color: #0d1715 !important; }
+html.dark .hover\:bg-\[\#f3f6f2\]\/70:hover { background-color: #1c312c !important; }
+html.dark .bg-\[\#e6efe9\] { background-color: #1c352f !important; color: #9ae6b4 !important; }
+html.dark .bg-\[\#dcefe5\] { background-color: #1c352f !important; color: #9ae6b4 !important; }
+html.dark .text-\[\#18332f\] { color: #e6efe9 !important; }
+html.dark .text-\[\#18332f\]\/65,
+html.dark .text-\[\#18332f\]\/60,
+html.dark .text-\[\#18332f\]\/55,
+html.dark .text-\[\#18332f\]\/50,
+html.dark .text-\[\#18332f\]\/45,
+html.dark .text-\[\#18332f\]\/40 { color: rgba(230, 239, 233, 0.72) !important; }
+html.dark .text-\[\#285d50\] { color: #9ae6b4 !important; }
+html.dark .text-\[\#b34f36\] { color: #ff8a6b !important; }
+html.dark .border-\[\#18332f\]\/10,
+html.dark .border-\[\#18332f\]\/15 { border-color: rgba(230, 239, 233, 0.16) !important; }
+html.dark .divide-\[\#18332f\]\/5 > :not([hidden]) ~ :not([hidden]) { border-color: rgba(230, 239, 233, 0.1) !important; }
+html.dark .bg-\[\#18332f\] { background-color: #14221f !important; }
+html.dark button.bg-\[\#18332f\] { background-color: #285d50 !important; color: #ffffff !important; }
 html.dark * { scrollbar-color: rgba(230, 239, 233, 0.25) transparent; }
 html.dark *::-webkit-scrollbar-thumb { background: rgba(230, 239, 233, 0.22); }

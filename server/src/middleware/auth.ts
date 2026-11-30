@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { Staff } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
+import { ACCESS_COOKIE, parseCookies } from '../lib/cookies.js';
 import { isValidObjectId } from '../lib/serializers.js';
 
 interface HotelClaims {
@@ -19,13 +20,15 @@ export function signToken(staff: Pick<Staff, 'id' | 'restaurantId' | 'role' | 't
   return jwt.sign(
     { sub: staff.id, restaurantId: staff.restaurantId, role: staff.role, scope: 'hotel', ver: staff.tokenVersion || 0 },
     process.env.JWT_SECRET,
-    { expiresIn: '12h' },
+    { expiresIn: '15m' },
   );
 }
 
 export function authenticate(req: Request, res: Response, next: NextFunction) {
-  const [scheme, token] = String(req.headers.authorization || '').split(' ');
-  if (scheme !== 'Bearer' || !token || !process.env.JWT_SECRET) {
+  const [scheme, bearer] = String(req.headers.authorization || '').split(' ');
+  const cookieToken = parseCookies(req.headers.cookie)[ACCESS_COOKIE];
+  const token = scheme === 'Bearer' && bearer ? bearer : cookieToken;
+  if (!token || !process.env.JWT_SECRET) {
     return res.status(401).json({ error: 'Sign in to a restaurant workspace.' });
   }
   try {

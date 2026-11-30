@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { Server as SocketServer } from 'socket.io';
 import { prisma } from './lib/prisma.js';
+import { ACCESS_COOKIE, CSRF_COOKIE, parseCookies, PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE, REFRESH_COOKIE } from './lib/cookies.js';
 import { authenticate } from './middleware/auth.js';
 import { requestLogger } from './middleware/logger.js';
 import { sanitizeRequest } from './middleware/security.js';
@@ -25,9 +26,22 @@ import waitlistRouter from './routes/waitlist.js';
 
 const app = express();
 const server = http.createServer(app);
-const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const rawOrigins = (process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim())
+  .filter((o) => o && o !== '*');
+const allowedOrigins = new Set(
+  process.env.NODE_ENV === 'production'
+    ? rawOrigins
+    : [...rawOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+);
+const clientOrigin = rawOrigins[0] || 'http://localhost:5173';
+const corsOriginCheck = (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
+  if (!origin || allowedOrigins.has(origin)) return cb(null, true);
+  return cb(Object.assign(new Error('Origin not allowed by CORS.'), { status: 403 }));
+};
 const io = new SocketServer(server, {
-  cors: { origin: clientOrigin, methods: ['GET', 'POST', 'PATCH', 'DELETE'] },
+  cors: { origin: corsOriginCheck, credentials: true, methods: ['GET', 'POST', 'PATCH', 'DELETE'] },
 });
 app.set('io', io);
 configureSocketIO(io);
@@ -51,7 +65,36 @@ app.use((_req, res, next) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   next();
 });
-app.use(cors({ origin: clientOrigin, credentials: true }));
+app.use(cors({ origin: corsOriginCheck, credentials: true }));
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  const origin = req.headers.origin;
+  if (origin && !allowedOrigins.has(origin)) {
+    return res.status(403).json({ error: 'Cross-origin request blocked.' });
+  }
+  const path = req.path;
+  if (
+    path.startsWith('/public') ||
+    path === '/auth/login' ||
+    path === '/platform/auth/login'
+  ) {
+    return next();
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const usingCookieAuth = Boolean(
+    cookies[ACCESS_COOKIE] ||
+    cookies[REFRESH_COOKIE] ||
+    cookies[PLATFORM_ACCESS_COOKIE] ||
+    cookies[PLATFORM_REFRESH_COOKIE],
+  );
+  if (usingCookieAuth) {
+    const csrfHeader = String(req.headers['x-csrf-token'] || '');
+    if (!csrfHeader || csrfHeader !== cookies[CSRF_COOKIE]) {
+      return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
+    }
+  }
+  return next();
+});
 app.use(express.json({ limit: '32kb' }));
 app.use(sanitizeRequest);
 app.use('/api', requestLogger);
@@ -89,6 +132,10 @@ app.use('/api/orders', ordersRouter);
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/waitlist', waitlistRouter);
 app.use('/api', billingRouter);
+
+app.use('/api', (_req: Request, res: Response) => {
+  return res.status(404).json({ error: 'API endpoint not found.' });
+});
 
 app.use((error: { code?: string | number; status?: number; message?: string }, _req: Request, res: Response, _next: NextFunction) => {
   if (error?.code === 'P2002' || error?.code === 11000) {

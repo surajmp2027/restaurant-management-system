@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Check, LogOut, UserRound, X } from 'lucide-react';
+import { Check, LogOut, Moon, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useLanguage } from '../i18n';
+import { useTheme } from '../theme';
 
 interface ProfileData {
   name: string;
@@ -22,18 +23,16 @@ export default function ProfileSettings({
   close: () => void;
 }) {
   const { language, setLanguage, languageNames, t } = useLanguage();
+  const { theme, toggleTheme } = useTheme();
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  const token = localStorage.getItem(scope === 'platform' ? 'websone-platform-token' : 'websone-token') || '';
-
   useEffect(() => {
-    if (!token) return;
     const path = scope === 'platform' ? '/platform/session' : '/auth/profile';
-    apiFetch<{ staff?: ProfileData; admin?: ProfileData }>(path, { token })
+    apiFetch<{ staff?: ProfileData; admin?: ProfileData }>(path)
       .then((res) => {
         const data = res.staff || res.admin || null;
         if (data) {
@@ -42,7 +41,7 @@ export default function ProfileSettings({
         }
       })
       .catch(() => undefined);
-  }, [scope, token]);
+  }, [scope]);
 
   const save = async () => {
     setSaving(true);
@@ -50,8 +49,14 @@ export default function ProfileSettings({
     setSaved(false);
     try {
       const path = scope === 'platform' ? '/platform/profile' : '/auth/profile';
-      const body = scope === 'hotel' ? { name: name.trim() || profile?.name, preferredLanguage: language } : { preferredLanguage: language };
-      await apiFetch(path, { method: 'PATCH', token, body });
+      const body =
+        scope === 'hotel'
+          ? { name: name.trim() || profile?.name, preferredLanguage: language }
+          : { preferredLanguage: language };
+      await apiFetch(path, { method: 'PATCH', body });
+      if (profile && scope === 'hotel' && name.trim()) {
+        setProfile({ ...profile, name: name.trim() });
+      }
       setSaved(true);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Preference could not be saved to your profile.');
@@ -62,7 +67,7 @@ export default function ProfileSettings({
 
   return (
     <div className="fixed inset-0 z-[70] grid place-items-center bg-ink/55 p-4">
-      <section className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
+      <section className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
         <header className="flex items-start justify-between">
           <div>
             <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">
@@ -74,16 +79,32 @@ export default function ProfileSettings({
         </header>
 
         {profile && (
-          <div className="mt-4 flex items-center gap-3 rounded-xl bg-paper p-3">
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-ink text-xs font-bold text-white">
-              <UserRound size={16} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <b className="block truncate text-xs">{profile.name}</b>
-              <small className="block truncate text-[11px] text-ink/55">{profile.email}</small>
-              <span className="mt-1 inline-block rounded-full bg-leaf px-2 py-0.5 text-[9px] font-bold uppercase text-moss">
-                {profile.role}{workspaceLabel ? ` · ${workspaceLabel}` : ''}
+          <div className="mt-4 space-y-3 rounded-xl border border-ink/10 bg-paper p-3.5">
+            <div className="flex items-center gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink text-xs font-bold text-white">
+                {profile.name
+                  ? profile.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
+                  : <UserRound size={16} />}
               </span>
+              <div className="min-w-0 flex-1">
+                <b className="block truncate text-sm">{profile.name}</b>
+                <small className="block truncate text-xs text-ink/60">{profile.email}</small>
+              </div>
+              <span className="shrink-0 rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold uppercase text-moss">
+                {profile.role.replace(/-/g, ' ')}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-ink/10 pt-2.5 text-[11px]">
+              <div>
+                <span className="block text-[9px] font-bold uppercase text-ink/45">Workspace</span>
+                <b className="text-xs">{workspaceLabel || (scope === 'platform' ? 'Global Control' : 'Hotel')}</b>
+              </div>
+              <div>
+                <span className="block text-[9px] font-bold uppercase text-ink/45">Session security</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-moss">
+                  <ShieldCheck size={12} /> HttpOnly + CSRF
+                </span>
+              </div>
             </div>
           </div>
         )}
@@ -98,6 +119,23 @@ export default function ProfileSettings({
             />
           </label>
         )}
+
+        <div className="mt-4 flex items-center justify-between rounded-lg border border-ink/10 px-3 py-2.5">
+          <div>
+            <b className="block text-xs">Appearance</b>
+            <small className="text-[10px] text-ink/55">
+              {theme === 'dark' ? 'Dark mode active' : 'Light mode active'}
+            </small>
+          </div>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex items-center gap-1.5 rounded-lg border border-ink/15 bg-paper px-3 py-1.5 text-xs font-bold"
+          >
+            {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
+        </div>
 
         <label className="mt-4 block text-xs font-bold">
           {t('profile.language')}

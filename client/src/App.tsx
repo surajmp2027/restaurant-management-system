@@ -242,8 +242,8 @@ export function Workspace() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
   const [notice, setNotice] = useState("");
-  const [token, setToken] = useState(() => localStorage.getItem("websone-token") || "");
-  const [sessionReady, setSessionReady] = useState(() => !localStorage.getItem("websone-token"));
+  const [authenticated, setAuthenticated] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [showQrs, setShowQrs] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -267,7 +267,7 @@ export function Workspace() {
 
   useEffect(() => {
     const q = searchQuery.trim();
-    if (!searchOpen || !q || !token) {
+    if (!searchOpen || !q || !authenticated) {
       setSearchResults([]);
       setSearching(false);
       return;
@@ -276,14 +276,13 @@ export function Workspace() {
     const timer = window.setTimeout(() => {
       apiFetch<{ results: { id: string; category: string; title: string; subtitle: string; badge: string; view: View }[] }>(
         `/search?q=${encodeURIComponent(q)}`,
-        { token },
       )
         .then((res) => setSearchResults(res.results || []))
         .catch(() => setSearchResults([]))
         .finally(() => setSearching(false));
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, searchOpen, token]);
+  }, [searchQuery, searchOpen, authenticated]);
   const notify = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2600);
@@ -293,8 +292,11 @@ export function Workspace() {
     setUnreadCount((c) => c + 1);
   };
   const signOut = () => {
+    void apiFetch("/auth/logout", { method: "POST" }).catch(() => undefined);
     localStorage.removeItem("websone-token");
-    setToken("");
+    localStorage.removeItem("websone-role");
+    localStorage.removeItem("websone-user-id");
+    setAuthenticated(false);
     setProfileOpen(false);
     setRestaurant(null);
     setCurrentUser(null);
@@ -305,12 +307,10 @@ export function Workspace() {
     const target = orders.find((order) => order.id === id);
     if (!target) return;
     const status = nextStatus(target.status);
-    const token = localStorage.getItem("websone-token");
-    if (token && target.apiId) {
+    if (authenticated && target.apiId) {
       try {
         await apiFetch(`/orders/${target.apiId}/status`, {
           method: "PATCH",
-          token,
           body: { status: status.toLowerCase() },
         });
       } catch (requestError) {
@@ -327,11 +327,7 @@ export function Workspace() {
     );
   };
   useEffect(() => {
-    const activeToken = localStorage.getItem("websone-token") || "";
-    if (!activeToken) {
-      setSessionReady(true);
-      return;
-    }
+    localStorage.removeItem("websone-token");
     setSessionReady(false);
     apiFetch<{
       user: {
@@ -344,8 +340,11 @@ export function Workspace() {
         assignedTableIds?: string[];
       };
       restaurant?: { name: string; slug: string; websiteEnabled?: boolean };
-    }>("/session", { token: activeToken })
+    }>("/session")
       .then(({ user, restaurant: venue }) => {
+        setAuthenticated(true);
+        localStorage.setItem("websone-role", user.role);
+        localStorage.setItem("websone-user-id", user.id || "");
         setLanguage(user.preferredLanguage || "en");
         setCurrentUser({
           id: user.id,
@@ -366,21 +365,22 @@ export function Workspace() {
         setSessionReady(true);
       })
       .catch(() => {
-        localStorage.removeItem("websone-token");
-        setToken("");
+        localStorage.removeItem("websone-role");
+        localStorage.removeItem("websone-user-id");
+        setAuthenticated(false);
         setSessionReady(true);
       });
-    apiFetch<{ orders: Record<string, unknown>[] }>("/orders", { token: activeToken })
+    apiFetch<{ orders: Record<string, unknown>[] }>("/orders")
       .then(({ orders: loaded }) => setOrders(loaded.map(mapLiveOrder)))
       .catch(() => undefined);
     apiFetch<{
       tables: { _id: string; label: string; seats: number; status: string; floor?: string; positionX?: number; positionY?: number }[];
-    }>("/tables", { token: activeToken })
+    }>("/tables")
       .then(({ tables: loaded }) => setTables(loaded.map(mapLiveTable)))
       .catch(() => undefined);
     const socketOrigin = API_BASE_URL.replace(/\/api\/?$/, "");
     const socket = io(socketOrigin, {
-      auth: { token: activeToken },
+      withCredentials: true,
       transports: ["websocket", "polling"],
     });
     const mergeOrder = (payload: Record<string, unknown>) => {
@@ -443,30 +443,29 @@ export function Workspace() {
     };
   }, [authRefresh]);
   const refreshOrders = () => {
-    const activeToken = localStorage.getItem("websone-token") || "";
-    if (!activeToken) return;
-    apiFetch<{ orders: Record<string, unknown>[] }>("/orders", { token: activeToken })
+    if (!authenticated) return;
+    apiFetch<{ orders: Record<string, unknown>[] }>("/orders")
       .then(({ orders: loaded }) => setOrders(loaded.map(mapLiveOrder)))
       .catch(() => undefined);
   };
   useEffect(() => {
-    if (token && (view === "Orders" || view === "Kitchen" || view === "Overview")) {
+    if (authenticated && (view === "Orders" || view === "Kitchen" || view === "Overview")) {
       refreshOrders();
     }
-  }, [view, token]);
+  }, [view, authenticated]);
   const onAuthenticated = () => {
-    setToken(localStorage.getItem("websone-token") || "");
+    setAuthenticated(true);
     setAuthRefresh((current) => current + 1);
   };
-  if (!token) {
-    return <WorkspaceLogin onSuccess={onAuthenticated} notify={notify} />;
-  }
   if (!sessionReady) {
     return (
       <div className="grid min-h-screen place-items-center bg-paper text-xs font-semibold text-ink/55">
         Verifying workspace access…
       </div>
     );
+  }
+  if (!authenticated) {
+    return <WorkspaceLogin onSuccess={onAuthenticated} notify={notify} />;
   }
   const activeKitchenCount = orders.filter((o) => o.status !== "Served").length;
   return (
@@ -981,15 +980,12 @@ function Kitchen({
   const [stationError, setStationError] = useState("");
   const token = localStorage.getItem("websone-token") || "";
   const canManageStations = (() => {
-    try {
-      const role = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).role;
-      return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
-    } catch { return false; }
+    const role = localStorage.getItem("websone-role") || "";
+    return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
   })();
 
   const loadKitchenMenu = () => {
-    if (!token) return;
-    apiFetch<{ items: { _id: string; name: string; station: string; isAvailable: boolean }[]; stations?: string[] }>("/menu", { token })
+    apiFetch<{ items: { _id: string; name: string; station: string; isAvailable: boolean }[]; stations?: string[] }>("/menu")
       .then((res) => {
         setMenuItems(res.items);
         if (res.stations && res.stations.length > 0) setStationsList(res.stations);
@@ -1528,12 +1524,12 @@ function WorkspaceLogin({
         role: role === "Restaurant admin" ? "admin" : "staff",
       };
       const result = await apiRequest<{
-        token: string;
-        user: { preferredLanguage?: "en" | "hi" | "kn" };
+        user: { id?: string; role?: string; preferredLanguage?: "en" | "hi" | "kn" };
         restaurant: { slug: string };
       }>("/auth/login", body);
       setLanguage(result.user.preferredLanguage || "en");
-      localStorage.setItem("websone-token", result.token);
+      if (result.user.role) localStorage.setItem("websone-role", result.user.role);
+      if (result.user.id) localStorage.setItem("websone-user-id", result.user.id);
       localStorage.setItem("websone-last-workspace", result.restaurant.slug);
       localStorage.setItem(
         "websone-workspaces",

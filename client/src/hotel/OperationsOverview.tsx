@@ -15,15 +15,13 @@ export default function OperationsOverview({ orders, tables, setView }: { orders
   const [stations, setStations] = useState<string[]>(['hot-line', 'grill', 'bar', 'dessert']);
 
   useEffect(() => {
-    const token = localStorage.getItem('websone-token') || '';
-    if (!token) return;
-    apiFetch<{ ingredients: { _id: string; name: string; stock: number; unit: string; lowStock?: boolean }[] }>('/inventory', { token })
+    apiFetch<{ ingredients: { _id: string; name: string; stock: number; unit: string; lowStock?: boolean }[] }>('/inventory')
       .then((res) => setLowStockItems((res.ingredients || []).filter((i) => i.lowStock)))
       .catch(() => undefined);
-    apiFetch<{ requests: { _id: string; orderNumber: string }[] }>('/payments/cash-requests', { token })
+    apiFetch<{ requests: { _id: string; orderNumber: string }[] }>('/payments/cash-requests')
       .then((res) => setCashRequests(res.requests || []))
       .catch(() => undefined);
-    apiFetch<{ stations?: string[] }>('/menu', { token })
+    apiFetch<{ stations?: string[] }>('/menu')
       .then((res) => { if (res.stations?.length) setStations(res.stations); })
       .catch(() => undefined);
   }, []);
@@ -91,7 +89,7 @@ export default function OperationsOverview({ orders, tables, setView }: { orders
         >
           <div className="flex items-center justify-between text-xs font-semibold text-ink/55">
             <span>{label}</span>
-            <span className={`grid h-8 w-8 place-items-center rounded-lg ${tone}`}><Icon size={16} /></span>
+            <span className={`grid h-8 w-8 place-items-center rounded-lg text-ink ${tone}`}><Icon size={16} /></span>
           </div>
           <b className="mt-3 block font-display text-[26px] font-extrabold">{value}</b>
           <small className="mt-1 block text-[10px] text-ink/50">{helper}</small>

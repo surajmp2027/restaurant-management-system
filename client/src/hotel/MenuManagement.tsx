@@ -365,7 +365,6 @@ function Field({ label, value, onChange, type = 'text', placeholder = '' }: { la
 
 function splitValues(value: string) { return value.split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean); }
 
-function readHotelRole(token: string) {
-  try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role as string; }
-  catch { return 'staff'; }
+function readHotelRole(_token: string) {
+  return localStorage.getItem('websone-role') || 'staff';
 }

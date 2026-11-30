@@ -7,6 +7,7 @@ import { recordAudit } from '../lib/audit.js';
 import { sendPushToRestaurant } from '../lib/push.js';
 import { isValidObjectId, param, serializeOrder } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
+import { requireAnyModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom, tableRoom } from '../realtime/socket.js';
 
@@ -16,7 +17,7 @@ const statusSchema = z.object({
   status: z.enum(['received', 'preparing', 'ready', 'served', 'cancelled']),
 });
 
-router.get('/', asyncRoute(async (req, res) => {
+router.get('/', requireAnyModulePermission(['Orders', 'Kitchen', 'Overview']), asyncRoute(async (req, res) => {
   const orders = await prisma.order.findMany({
     where: { restaurantId: req.auth!.restaurantId, status: { not: 'cancelled' } },
     orderBy: { createdAt: 'desc' },
@@ -28,6 +29,7 @@ router.get('/', asyncRoute(async (req, res) => {
 
 router.patch(
   '/:id/status',
+  requireAnyModulePermission(['Orders', 'Kitchen']),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff', 'kitchen'),
   validateBody(statusSchema),
   asyncRoute(async (req, res) => {

@@ -5,7 +5,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
-import { requireModulePermission } from '../lib/staff-permissions.js';
+import { requireAnyModulePermission, requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 
 const router = Router();
@@ -49,7 +49,7 @@ async function setIngredientSupplier(id: string, supplier: string): Promise<void
   });
 }
 
-router.get('/', asyncRoute(async (req, res) => {
+router.get('/', requireAnyModulePermission(['Inventory', 'Menu', 'Overview']), asyncRoute(async (req, res) => {
   const [ingredients, supplierMap] = await Promise.all([
     prisma.ingredient.findMany({
       where: { restaurantId: req.auth!.restaurantId },
@@ -142,7 +142,7 @@ router.patch(
   }),
 );
 
-router.get('/:id/audits', asyncRoute(async (req, res) => {
+router.get('/:id/audits', requireModulePermission('Inventory'), asyncRoute(async (req, res) => {
   const id = param(req.params.id);
   if (!isValidObjectId(id)) return res.status(404).json({ error: 'Ingredient not found.' });
   const audits = await prisma.auditLog.findMany({

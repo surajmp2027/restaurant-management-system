@@ -1,0 +1,8 @@
+{
+  "name": "Suraj Restaurant Operations",
+  "short_name": "Suraj",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f4",
+  "theme_color": "#18332f"
+}

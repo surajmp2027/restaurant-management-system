@@ -189,13 +189,17 @@ export async function resolveAssignedStaffIdsForTable(
 }
 
 export function requireModulePermission(module: ModulePermission) {
+  return requireAnyModulePermission([module]);
+}
+
+export function requireAnyModulePermission(modules: ModulePermission[]) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.auth) return res.status(401).json({ error: 'Unauthorized' });
       if (['hotel-superadmin', 'admin'].includes(req.auth.role)) return next();
       const perms = await getStaffPermissions(req.auth.id, req.auth.role);
-      if (!perms.includes(module)) {
-        return res.status(403).json({ error: `Access to ${module} is not enabled for your account.` });
+      if (!modules.some((m) => perms.includes(m))) {
+        return res.status(403).json({ error: `Access to ${modules[0]} is not enabled for your account.` });
       }
       return next();
     } catch (err) {

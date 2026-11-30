@@ -25,11 +25,7 @@ type GuestCall = { _id: string; label: string; floor: string; seats: number; cal
 type CashRequest = { _id: string; orderNumber: string; total: number; tableId?: { label?: string }; updatedAt?: string };
 
 function currentRole() {
-  try {
-    const token = localStorage.getItem('websone-token') || '';
-    const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    return JSON.parse(atob(encoded)).role as string;
-  } catch { return 'staff'; }
+  return localStorage.getItem('websone-role') || 'staff';
 }
 
 export default function TeamManagement({
@@ -66,25 +62,20 @@ export default function TeamManagement({
   const [pushEnabled, setPushEnabled] = useState(false);
   const actorRole = useMemo(currentRole, []);
   const token = localStorage.getItem('websone-token') || '';
-  const selfId = useMemo(() => {
-    try {
-      return String(JSON.parse(atob((token.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/')) || '{}').sub || '');
-    } catch { return ''; }
-  }, [token]);
+  const selfId = useMemo(() => localStorage.getItem('websone-user-id') || '', []);
   const canAdminister = ['hotel-superadmin', 'hotel-admin', 'admin'].includes(actorRole);
   const roleOptions = ['hotel-superadmin', 'admin'].includes(actorRole)
     ? ['hotel-admin', 'manager', 'staff', 'kitchen']
     : actorRole === 'hotel-admin' ? ['manager', 'staff', 'kitchen'] : ['staff', 'kitchen'];
 
   const load = async () => {
-    if (!token) { setLoading(false); return; }
     setLoading(true);
     try {
       const [team, requests, cash, tablesRes] = await Promise.all([
-        canAdminister ? apiFetch<{ staff: StaffAccount[] }>('/auth/staff', { token }) : Promise.resolve({ staff: [] as StaffAccount[] }),
-        apiFetch<{ calls: GuestCall[] }>('/orders/calls', { token }),
-        apiFetch<{ requests: CashRequest[] }>('/payments/cash-requests', { token }),
-        canAdminister ? apiFetch<{ tables: TableSummary[]; floors?: string[] }>('/tables', { token }) : Promise.resolve({ tables: [] as TableSummary[], floors: [] as string[] }),
+        apiFetch<{ staff: StaffAccount[] }>('/auth/staff'),
+        apiFetch<{ calls: GuestCall[] }>('/orders/calls'),
+        apiFetch<{ requests: CashRequest[] }>('/payments/cash-requests'),
+        canAdminister ? apiFetch<{ tables: TableSummary[]; floors?: string[] }>('/tables') : Promise.resolve({ tables: [] as TableSummary[], floors: [] as string[] }),
       ]);
       setStaff(team.staff);
       setCalls(requests.calls);
@@ -97,8 +88,7 @@ export default function TeamManagement({
   };
   useEffect(() => {
     void load();
-    if (!token) return;
-    const socket = io(API_BASE_URL.replace(/\/api\/?$/, ''), { auth: { token }, transports: ['websocket', 'polling'] });
+    const socket = io(API_BASE_URL.replace(/\/api\/?$/, ''), { withCredentials: true, transports: ['websocket', 'polling'] });
     socket.on('table:help', (call: { tableId: string; label: string; callAt?: string }) => {
       setCalls((current) => current.some((entry) => entry._id === call.tableId) ? current : [{ _id: call.tableId, label: call.label, floor: 'Main dining room', seats: 0, callAt: call.callAt }, ...current]);
     });
@@ -156,14 +146,27 @@ export default function TeamManagement({
   const openMemberPermissions = (person: StaffAccount) => {
     if (!canAdminister) return;
     setEditingMember(person);
-    const initial = person.permissions && person.permissions.length ? person.permissions : availableModules;
+    const isAdminAccount = ['hotel-superadmin', 'hotel-admin', 'admin'].includes(person.role);
+    const initial =
+      person.id === selfId && isAdminAccount
+        ? availableModules
+        : person.permissions && person.permissions.length
+          ? person.permissions
+          : availableModules;
     setMemberPerms(initial.filter((m) => availableModules.includes(m)));
     setMemberFloors(person.assignedFloors || []);
     setMemberTables(person.assignedTableIds || []);
     setError('');
   };
+  const isEditingSelf = Boolean(editingMember && editingMember.id === selfId);
+  const isProtectedSuperadmin = Boolean(
+    editingMember &&
+    ['hotel-superadmin', 'admin'].includes(editingMember.role) &&
+    !['hotel-superadmin', 'admin'].includes(actorRole),
+  );
+  const isReadOnlyAccess = isEditingSelf || isProtectedSuperadmin;
   const saveMemberPermissions = async () => {
-    if (!editingMember) return;
+    if (!editingMember || isReadOnlyAccess) return;
     if (memberPerms.length === 0) return setError('Select at least one section for this teammate.');
     setSavingPerms(true);
     try {
@@ -207,7 +210,7 @@ export default function TeamManagement({
     <button onClick={() => void enableAlerts()} className="flex items-center gap-2 rounded-lg border border-ink/10 bg-white px-3 py-2 text-[10px] font-bold text-ink/65"><Bell size={14} />{pushEnabled ? 'Alerts enabled' : 'Enable push alerts'}</button>
     {error && <div role="alert" className="rounded-lg bg-orange-50 p-3 text-xs text-coral">{error}</div>}
     {notice && <div role="status" className="rounded-lg bg-leaf p-3 text-xs font-semibold text-moss">{notice}</div>}
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]"><section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel"><div className="flex items-center justify-between border-b border-ink/5 p-4"><div><h2 className="m-0 text-sm font-bold">Hotel team</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">{staff.filter((person) => person.active).length} active accounts · click any teammate to manage section access</p></div><span className="rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold text-moss">{staff.length} accounts</span></div>{loading ? <p className="p-6 text-xs text-ink/50">Loading hotel team…</p> : <><div className="divide-y divide-ink/5">{staffPagination.pagedItems.map((person) => <div key={person.id} onClick={() => openMemberPermissions(person)} className={`flex flex-wrap items-center gap-3 px-4 py-3 ${canAdminister ? 'cursor-pointer hover:bg-paper/60' : ''}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-paper text-[10px] font-bold">{person.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0 flex-1"><b className="block truncate text-xs">{person.name}</b><small className="block truncate text-[10px] text-ink/50">{person.email}</small></div>{person.permissions && <span className="hidden rounded-full bg-leaf/70 px-2 py-0.5 text-[9px] font-semibold text-moss sm:inline">{person.permissions.filter((p) => availableModules.includes(p)).length >= availableModules.length ? 'Full access' : `${person.permissions.filter((p) => availableModules.includes(p)).length} sections`}</span>}<span className="rounded-full bg-paper px-2.5 py-1 text-[9px] font-bold capitalize">{person.role.replace(/-/g, ' ')}</span><span className={`hidden text-[9px] font-semibold sm:block ${person.active ? 'text-moss' : 'text-coral'}`}>{person.active ? 'Active' : 'Disabled'}</span>{canAdminister && person.id !== selfId && <div className="flex gap-1" onClick={(e) => e.stopPropagation()}><button title="Reset password" aria-label={`Reset ${person.name} password`} onClick={() => void resetPassword(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper"><KeyRound size={15} /></button><button title={person.active ? 'Deactivate' : 'Reactivate'} aria-label={`${person.active ? 'Deactivate' : 'Reactivate'} ${person.name}`} onClick={() => void changeActive(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper">{person.active ? <UserRoundX size={15} /> : <UserRound size={15} />}</button></div>}</div>)}</div><PaginationBar page={staffPagination.page} totalPages={staffPagination.totalPages} totalItems={staffPagination.totalItems} pageSize={staffPagination.pageSize} onPageChange={staffPagination.setPage} onPageSizeChange={staffPagination.setPageSize} /></>}</section>
+    <div className="grid gap-4 xl:grid-cols-[1fr_320px]"><section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel"><div className="flex items-center justify-between border-b border-ink/5 p-4"><div><h2 className="m-0 text-sm font-bold">Hotel team</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">{staff.filter((person) => person.active).length} active accounts · {canAdminister ? 'click any teammate to manage section access' : 'view-only team directory'}</p></div><span className="rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold text-moss">{staff.length} accounts</span></div>{loading ? <p className="p-6 text-xs text-ink/50">Loading hotel team…</p> : <><div className="divide-y divide-ink/5">{staffPagination.pagedItems.map((person) => <div key={person.id} onClick={() => openMemberPermissions(person)} className={`flex flex-wrap items-center gap-3 px-4 py-3 ${canAdminister ? 'cursor-pointer hover:bg-paper/60' : ''}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-paper text-[10px] font-bold">{person.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div className="min-w-0 flex-1"><b className="block truncate text-xs">{person.name}</b><small className="block truncate text-[10px] text-ink/50">{person.email}</small></div>{canAdminister && person.permissions && <span className="hidden rounded-full bg-leaf/70 px-2 py-0.5 text-[9px] font-semibold text-moss sm:inline">{person.permissions.filter((p) => availableModules.includes(p)).length >= availableModules.length ? 'Full access' : `${person.permissions.filter((p) => availableModules.includes(p)).length} sections`}</span>}<span className="rounded-full bg-paper px-2.5 py-1 text-[9px] font-bold capitalize">{person.role.replace(/-/g, ' ')}</span><span className={`hidden text-[9px] font-semibold sm:block ${person.active ? 'text-moss' : 'text-coral'}`}>{person.active ? 'Active' : 'Disabled'}</span>{canAdminister && person.id !== selfId && <div className="flex gap-1" onClick={(e) => e.stopPropagation()}><button title="Reset password" aria-label={`Reset ${person.name} password`} onClick={() => void resetPassword(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper"><KeyRound size={15} /></button><button title={person.active ? 'Deactivate' : 'Reactivate'} aria-label={`${person.active ? 'Deactivate' : 'Reactivate'} ${person.name}`} onClick={() => void changeActive(person)} className="grid h-8 w-8 place-items-center rounded-md text-ink/50 hover:bg-paper">{person.active ? <UserRoundX size={15} /> : <UserRound size={15} />}</button></div>}</div>)}</div><PaginationBar page={staffPagination.page} totalPages={staffPagination.totalPages} totalItems={staffPagination.totalItems} pageSize={staffPagination.pageSize} onPageChange={staffPagination.setPage} onPageSizeChange={staffPagination.setPageSize} /></>}</section>
       <aside className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel"><div className="flex items-center justify-between gap-2"><div><h2 className="m-0 text-sm font-bold">Table requests</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">{hasOwnAssignments && !showAllCalls ? 'Your assigned tables' : 'Live guest calls for a waiter'}</p></div><div className="flex items-center gap-1.5">{hasOwnAssignments && <button type="button" onClick={() => setShowAllCalls((v) => !v)} className="rounded-md border border-ink/15 px-2 py-1 text-[10px] font-bold hover:bg-paper">{showAllCalls ? 'My tables' : 'All tables'}</button>}<span className="grid h-8 w-8 place-items-center rounded-lg bg-orange-50 text-coral"><Bell size={16} /></span></div></div><div className="mt-4 space-y-2">{visibleCalls.map((call) => <article key={call._id} className="rounded-lg border border-orange-100 bg-orange-50/50 p-3"><div className="flex justify-between"><b className="text-xs">{call.label}</b><Clock3 size={14} className="text-coral" /></div><small className="mt-1 block text-[10px] text-ink/55">{call.floor} · {call.seats} seats · {call.callAt ? `${formatElapsedMinutes(Math.max(1, Math.floor((Date.now() - new Date(call.callAt).getTime()) / 60000)))} ago` : 'Just now'}</small><button onClick={() => void resolveCall(call)} className="mt-3 flex items-center gap-1 rounded-md bg-ink px-3 py-2 text-[10px] font-bold text-white"><Check size={13} />Mark assisted</button></article>)}{visibleCalls.length === 0 && <div className="rounded-lg bg-paper p-5 text-center"><span className="mx-auto grid h-9 w-9 place-items-center rounded-lg bg-leaf text-moss"><Check size={17} /></span><p className="mb-0 mt-2 text-xs font-semibold">No open calls</p><small className="text-[10px] text-ink/50">New table requests appear here live.</small></div>}</div></aside></div>
     {cashRequests.length > 0 && <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel"><div className="mb-3"><h2 className="m-0 text-sm font-bold">Cash collection requests</h2><p className="mb-0 mt-1 text-[10px] text-ink/50">Confirm only after cash is physically received.</p></div><div className="grid gap-2 sm:grid-cols-2">{cashRequests.map((request) => <div key={request._id} className="flex items-center gap-3 rounded-lg bg-paper p-3"><span className="min-w-0 flex-1"><b className="block text-xs">{request.tableId?.label || 'Table'} · {request.orderNumber}</b><small className="text-[10px] text-ink/50">₹{request.total.toLocaleString('en-IN')}</small></span><button onClick={() => void confirmCash(request)} className="rounded-md bg-ink px-3 py-2 text-[9px] font-bold text-white">Cash received</button></div>)}</div></section>}
     {showInvite && <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4"><section className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl"><header className="mb-4 flex justify-between"><div><p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">HOTEL ACCESS</p><h2 className="m-0 font-display text-xl font-extrabold">Add teammate</h2></div><button onClick={() => setShowInvite(false)} aria-label="Close"><X size={18} /></button></header><div className="space-y-3"><label className="block text-[10px] font-bold">Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal" /></label><label className="block text-[10px] font-bold">Work email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal" /></label><label className="block text-[10px] font-bold">Temporary password<PasswordInput value={form.password} onChange={(value) => setForm({ ...form, password: value })} placeholder="10+ characters" /></label><label className="block text-[10px] font-bold">Access role<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs">{roleOptions.map((role) => <option value={role} key={role}>{role.replace(/-/g, ' ')}</option>)}</select></label></div><p className="my-3 flex items-center gap-2 text-[9px] text-ink/50"><Shield size={13} />This account only sees this hotel workspace.</p><button onClick={() => void invite()} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white"><Plus size={15} />Create account</button></section></div>}
@@ -222,20 +225,28 @@ export default function TeamManagement({
             </div>
             <button onClick={() => setEditingMember(null)} aria-label="Close"><X size={18} /></button>
           </header>
-          <p className="mb-3 text-xs text-ink/65">Choose which workspace sections this teammate can see and manage:</p>
+          <p className="mb-3 text-xs text-ink/65">
+            {isEditingSelf
+              ? 'You have full workspace access. Admins cannot edit their own section access.'
+              : isProtectedSuperadmin
+                ? 'Only a hotel superadmin can modify another superadmin account.'
+                : 'Choose which workspace sections this teammate can see and manage:'}
+          </p>
           <div className="grid grid-cols-2 gap-2">
             {availableModules.map((mod) => {
               const checked = memberPerms.includes(mod);
               return (
-                <label key={mod} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
+                <label key={mod} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${isReadOnlyAccess ? 'cursor-default opacity-80' : 'cursor-pointer'} ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={() =>
+                    disabled={isReadOnlyAccess}
+                    onChange={() => {
+                      if (isReadOnlyAccess) return;
                       setMemberPerms((cur) =>
                         checked ? cur.filter((m) => m !== mod) : [...cur, mod],
-                      )
-                    }
+                      );
+                    }}
                   />
                   {mod}
                 </label>
@@ -251,15 +262,17 @@ export default function TeamManagement({
                     {floorsList.map((fl) => {
                       const checked = memberFloors.includes(fl);
                       return (
-                        <label key={fl} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
+                        <label key={fl} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${isReadOnlyAccess ? 'cursor-default opacity-80' : 'cursor-pointer'} ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() =>
+                            disabled={isReadOnlyAccess}
+                            onChange={() => {
+                              if (isReadOnlyAccess) return;
                               setMemberFloors((cur) =>
                                 checked ? cur.filter((f) => f !== fl) : [...cur, fl],
-                              )
-                            }
+                              );
+                            }}
                           />
                           {fl}
                         </label>
@@ -275,15 +288,17 @@ export default function TeamManagement({
                     {tablesList.map((tbl) => {
                       const checked = memberTables.includes(tbl._id);
                       return (
-                        <label key={tbl._id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
+                        <label key={tbl._id} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${isReadOnlyAccess ? 'cursor-default opacity-80' : 'cursor-pointer'} ${checked ? 'border-moss bg-leaf/50 text-moss' : 'border-ink/10'}`}>
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() =>
+                            disabled={isReadOnlyAccess}
+                            onChange={() => {
+                              if (isReadOnlyAccess) return;
                               setMemberTables((cur) =>
                                 checked ? cur.filter((t) => t !== tbl._id) : [...cur, tbl._id],
-                              )
-                            }
+                              );
+                            }}
                           />
                           <span className="truncate">{tbl.label}</span>
                         </label>
@@ -306,11 +321,10 @@ export default function TeamManagement({
               <button
                 type="button"
                 onClick={() => void changeActive(editingMember)}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${
-                  editingMember.active
-                    ? 'border-coral/30 text-coral hover:bg-orange-50'
-                    : 'border-moss/30 text-moss hover:bg-leaf/40'
-                }`}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${editingMember.active
+                  ? 'border-coral/30 text-coral hover:bg-orange-50'
+                  : 'border-moss/30 text-moss hover:bg-leaf/40'
+                  }`}
               >
                 {editingMember.active ? <UserRoundX size={14} /> : <UserRound size={14} />}
                 {editingMember.active ? 'Deactivate staff' : 'Reactivate staff'}
@@ -318,10 +332,16 @@ export default function TeamManagement({
             </div>
           )}
           <footer className="mt-4 flex justify-end gap-2">
-            <button onClick={() => setEditingMember(null)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">Cancel</button>
-            <button disabled={savingPerms} onClick={() => void saveMemberPermissions()} className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
-              {savingPerms ? 'Saving…' : 'Save access'}
-            </button>
+            {isReadOnlyAccess ? (
+              <button onClick={() => setEditingMember(null)} className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white">Close</button>
+            ) : (
+              <>
+                <button onClick={() => setEditingMember(null)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">Cancel</button>
+                <button disabled={savingPerms} onClick={() => void saveMemberPermissions()} className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                  {savingPerms ? 'Saving…' : 'Save access'}
+                </button>
+              </>
+            )}
           </footer>
         </section>
       </div>

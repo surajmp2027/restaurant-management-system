@@ -111,6 +111,8 @@ export default function GuestApp() {
   const [optionItem, setOptionItem] = useState<MenuItem | null>(null);
   const [guestId] = useState(() => localStorage.getItem("websone-guest-id") || (() => { const id = `g_${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem("websone-guest-id", id); return id; })());
   const [payingOnline, setPayingOnline] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => (typeof navigator !== "undefined" ? !navigator.onLine : false));
+  const [reconnecting, setReconnecting] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
@@ -178,9 +180,18 @@ export default function GuestApp() {
     socket.on("table:help:received", () =>
       notify("Your waiter has been notified."),
     );
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    socket.on("connect", () => setReconnecting(false));
+    socket.on("disconnect", () => setReconnecting(true));
+    socket.on("connect_error", () => setReconnecting(true));
     socket.on("cart:updated", (updatedCart: SharedCartItem[]) => setSharedCart(updatedCart));
     socket.on("menu:updated", () => loadTableData());
     return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       socket.disconnect();
     };
   }, [table, tableCode]);
@@ -478,6 +489,11 @@ export default function GuestApp() {
             <span>{table.label}</span> <ChevronDown size={13} />
           </button>
         </header>
+      {(isOffline || reconnecting) && (
+        <div role="status" className="bg-amber-50 px-4 py-2 text-center text-[11px] font-bold text-amber-800 border-b border-amber-200">
+          {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
+        </div>
+      )}
         <main className="mx-auto max-w-xl">
           <button
             className="mb-6 text-xs font-bold text-moss"
@@ -714,6 +730,11 @@ export default function GuestApp() {
           </button>
         </div>
       </header>
+      {(isOffline || reconnecting) && (
+        <div role="status" className="bg-amber-50 px-4 py-2 text-center text-[11px] font-bold text-amber-800 border-b border-amber-200">
+          {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
+        </div>
+      )}
       <section className="relative overflow-hidden bg-ink px-5 py-10 text-white sm:px-8">
         <div className="absolute -right-5 -top-16 h-64 w-64 rounded-full border-[40px] border-citrus/10" />
         <div className="relative mx-auto max-w-3xl">

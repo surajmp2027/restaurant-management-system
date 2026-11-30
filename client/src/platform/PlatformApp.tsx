@@ -64,9 +64,9 @@ const formatMoney = (value: number) =>
 export default function PlatformApp() {
   const { setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
-  const [token, setToken] = useState(
-    () => localStorage.getItem(tokenKey) || "",
-  );
+  const [authenticated, setAuthenticated] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const token = "";
   const [adminName, setAdminName] = useState("Platform admin");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [hotels, setHotels] = useState<Hotel[]>([]);
@@ -102,25 +102,22 @@ export default function PlatformApp() {
   };
 
   useEffect(() => {
-    if (!token) return;
-    apiFetch<{ admin: { name: string; preferredLanguage?: "en" | "hi" | "kn" } }>("/platform/session", { token })
-      .then((session) => { setAdminName(session.admin.name); setLanguage(session.admin.preferredLanguage || "en"); })
-      .catch(() => undefined);
-    load(token).catch((requestError) => {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Unable to load platform data.",
-      );
-      if (
-        requestError instanceof Error &&
-        requestError.message.includes("session")
-      ) {
-        localStorage.removeItem(tokenKey);
-        setToken("");
-      }
-    });
-  }, [token]);
+    localStorage.removeItem(tokenKey);
+    apiFetch<{ admin: { name: string; preferredLanguage?: "en" | "hi" | "kn" } }>("/platform/session")
+      .then((session) => {
+        setAuthenticated(true);
+        setAdminName(session.admin.name);
+        setLanguage(session.admin.preferredLanguage || "en");
+        return load("");
+      })
+      .catch((requestError) => {
+        setAuthenticated(false);
+        if (requestError instanceof Error && !requestError.message.includes("sign-in")) {
+          setError(requestError.message);
+        }
+      })
+      .finally(() => setSessionChecked(true));
+  }, []);
 
   const openHotel = async (hotel: Hotel) => {
     setSelected(hotel);
@@ -175,14 +172,21 @@ export default function PlatformApp() {
     }
   };
 
-  if (!token)
+  if (!sessionChecked) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[#f3f6f2] text-xs font-semibold text-[#18332f]/60">
+        Verifying platform session…
+      </div>
+    );
+  }
+  if (!authenticated)
     return (
       <PlatformLogin
-        onLogin={(nextToken, name, language) => {
-          localStorage.setItem(tokenKey, nextToken);
+        onLogin={(_nextToken, name, language) => {
           setAdminName(name);
           setLanguage(language);
-          setToken(nextToken);
+          setAuthenticated(true);
+          void load("");
         }}
       />
     );
@@ -241,8 +245,9 @@ export default function PlatformApp() {
           <button
             aria-label="Sign out"
             onClick={() => {
+              void apiFetch("/platform/auth/logout", { method: "POST" }).catch(() => undefined);
               localStorage.removeItem(tokenKey);
-              setToken("");
+              setAuthenticated(false);
             }}
           >
             <LogOut size={15} />
@@ -536,6 +541,7 @@ function PlatformLogin({
 }: {
   onLogin: (token: string, name: string, language: "en" | "hi" | "kn") => void;
 }) {
+  const { theme, toggleTheme } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -589,7 +595,15 @@ function PlatformLogin({
           Restricted platform access · Suraj Labs
         </small>
       </section>
-      <section className="grid place-items-center p-6">
+      <section className="relative grid place-items-center p-6">
+        <button
+          type="button"
+          aria-label="Toggle dark mode"
+          onClick={toggleTheme}
+          className="absolute right-5 top-5 grid h-9 w-9 place-items-center rounded-lg border border-ink/15 bg-white text-ink"
+        >
+          {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
         <div className="w-full max-w-sm">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-[#dcefe5] text-[#285d50]">
             <ShieldCheck size={21} />
@@ -749,7 +763,19 @@ function OnboardHotel({
           {field("City", "city", "Bengaluru")}
           {field("Country", "country", "India")}
           {field("Monthly subscription (INR)", "monthlyAmount", "4999")}
-          {field("Plan", "plan", "Starter / Growth / Enterprise")}
+          <label className="block">
+            <span className="text-xs font-semibold text-ink/70">Plan</span>
+            <select
+              value={form.plan}
+              onChange={(event) => setForm({ ...form, plan: event.target.value })}
+              className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-moss"
+            >
+              <option value="30-Day Free Trial">30-Day Free Trial</option>
+              <option value="Starter">Starter</option>
+              <option value="Growth">Growth</option>
+              <option value="Enterprise">Enterprise</option>
+            </select>
+          </label>
           {field("Hotel superadmin name", "hotelAdminName", "First admin")}
           {field(
             "Hotel superadmin email",

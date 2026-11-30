@@ -132,6 +132,79 @@ router.post('/billing/:orderId/cash', requireRoles('hotel-superadmin', 'hotel-ad
   return res.json({ order: serializeOrder(order), method: 'cash', status: 'paid' });
 }));
 
+router.post(
+  '/billing/table/:tableId/settle',
+  requireModulePermission('Billing'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff'),
+  asyncRoute(async (req, res) => {
+    const tableId = param(req.params.tableId);
+    if (!isValidObjectId(tableId)) return res.status(404).json({ error: 'Table not found.' });
+    const table = await prisma.table.findFirst({
+      where: { id: tableId, restaurantId: req.auth!.restaurantId },
+      select: { id: true, label: true },
+    });
+    if (!table) return res.status(404).json({ error: 'Table not found.' });
+
+    const unpaid = await prisma.order.findMany({
+      where: {
+        restaurantId: req.auth!.restaurantId,
+        tableId: table.id,
+        paymentStatus: { not: 'paid' },
+        status: { not: 'cancelled' },
+      },
+      select: { id: true, orderNumber: true, total: true },
+    });
+    if (!unpaid.length) return res.status(404).json({ error: 'No open orders for this table.' });
+
+    const methodRaw = String(req.body?.method || 'cash').toLowerCase();
+    const method = ['cash', 'upi', 'card', 'split'].includes(methodRaw) ? methodRaw : 'cash';
+    const splits = Array.isArray(req.body?.splits) ? req.body.splits : [];
+    const totalAmount = unpaid.reduce((s, o) => s + o.total, 0);
+
+    await prisma.order.updateMany({
+      where: { id: { in: unpaid.map((o) => o.id) }, restaurantId: req.auth!.restaurantId },
+      data: { paymentStatus: 'paid', paymentMethod: method, paidAt: new Date() },
+    });
+
+    const splitSummary = splits.length
+      ? ` (${splits.map((s: { method?: string; amount?: number }) => `${s.method}: ₹${s.amount}`).join(', ')})`
+      : '';
+    await recordAudit({
+      restaurantId: req.auth!.restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'billing.table_settled',
+      targetType: 'Table',
+      targetId: table.id,
+      details: `${table.label}: settled ${unpaid.length} order(s) totaling ₹${totalAmount} via ${method}${splitSummary}`,
+    });
+
+    const io = req.app.get('io') as SocketServer;
+    if (req.body?.rotateQr) {
+      const nextCode = randomBytes(18).toString('base64url');
+      await prisma.table.update({
+        where: { id: table.id },
+        data: { publicCode: nextCode, status: 'available', sharedCart: [] },
+      });
+    } else {
+      await prisma.table.update({
+        where: { id: table.id },
+        data: { status: 'available', sharedCart: [] },
+      });
+    }
+    io.to(restaurantRoom(req.auth!.restaurantId)).emit('billing:table-settled', {
+      tableId: table.id,
+      method,
+      total: totalAmount,
+      count: unpaid.length,
+    });
+    io.to(tableRoom(table.id)).emit('billing:settled', { method, total: totalAmount });
+
+    return res.json({ ok: true, settledCount: unpaid.length, total: totalAmount, method });
+  }),
+);
+
 router.post('/billing/:orderId/checkout', asyncRoute(async (req, res) => {
   const orderId = param(req.params.orderId);
   if (!isValidObjectId(orderId)) return res.status(404).json({ error: 'Order not found in this workspace.' });

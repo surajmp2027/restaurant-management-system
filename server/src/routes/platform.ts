@@ -9,6 +9,17 @@ import { asyncRoute } from '../lib/async-route.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import {
+  clearAuthCookies,
+  createRefreshTokenRecord,
+  parseCookies,
+  PLATFORM_ACCESS_COOKIE,
+  PLATFORM_REFRESH_COOKIE,
+  revokeRefreshToken,
+  rotateRefreshToken,
+  setAuthCookies,
+} from '../lib/cookies.js';
+import { checkLoginLock, clearLoginFailures, recordLoginFailure } from '../lib/login-guard.js';
+import {
   defaultWebsiteConfig,
   getRestaurantWebsiteConfig,
   sanitizeHttpUrl,
@@ -26,22 +37,42 @@ const platformLoginSchema = z.object({
 
 router.post('/auth/login', validateBody(platformLoginSchema), asyncRoute(async (req, res) => {
   const { email, password } = req.body;
+  const ip = req.ip || 'unknown';
+  const lock = checkLoginLock(String(email), ip);
+  if (lock.locked) {
+    return res.status(429).json({
+      error: `Too many failed login attempts. Try again in ${lock.retryAfterMinutes} minute(s).`,
+    });
+  }
 
   const admin = await prisma.platformAdmin.findFirst({
     where: { email: String(email).toLowerCase().trim(), active: true },
   });
   if (!admin || !(await bcrypt.compare(String(password), admin.passwordHash))) {
-    return res.status(401).json({ error: 'Platform credentials are incorrect.' });
+    const fail = await recordLoginFailure(String(email), ip, { scope: 'platform' });
+    return res.status(fail.locked ? 429 : 401).json({
+      error: fail.locked
+        ? 'Too many failed login attempts. Account locked for 15 minutes.'
+        : 'Platform credentials are incorrect.',
+    });
   }
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     return res.status(503).json({ error: 'Platform authentication is not configured.' });
   }
 
+  clearLoginFailures(String(email), ip);
   await prisma.platformAdmin.update({
     where: { id: admin.id },
     data: { lastLoginAt: new Date() },
   });
-  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { expiresIn: '8h' });
+  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { expiresIn: '15m' });
+  const refreshToken = await createRefreshTokenRecord({ userId: admin.id, scope: 'platform' });
+  setAuthCookies(res, {
+    accessCookie: PLATFORM_ACCESS_COOKIE,
+    refreshCookie: PLATFORM_REFRESH_COOKIE,
+    accessToken: token,
+    refreshToken,
+  });
   return res.json({
     token,
     admin: {
@@ -54,9 +85,42 @@ router.post('/auth/login', validateBody(platformLoginSchema), asyncRoute(async (
   });
 }));
 
+router.post('/auth/refresh', asyncRoute(async (req, res) => {
+  const rawRefresh = parseCookies(req.headers.cookie)[PLATFORM_REFRESH_COOKIE];
+  const rotated = await rotateRefreshToken(rawRefresh || '', 'platform');
+  if (!rotated || !process.env.JWT_SECRET) {
+    return res.status(401).json({ error: 'Platform session expired. Please sign in again.' });
+  }
+  const admin = await prisma.platformAdmin.findFirst({
+    where: { id: rotated.userId, active: true },
+    select: { id: true },
+  });
+  if (!admin) {
+    clearAuthCookies(res, PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE);
+    return res.status(401).json({ error: 'Platform access has been disabled.' });
+  }
+  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { expiresIn: '15m' });
+  setAuthCookies(res, {
+    accessCookie: PLATFORM_ACCESS_COOKIE,
+    refreshCookie: PLATFORM_REFRESH_COOKIE,
+    accessToken: token,
+    refreshToken: rotated.newRefreshToken,
+  });
+  return res.json({ ok: true });
+}));
+
+router.post('/auth/logout', asyncRoute(async (req, res) => {
+  const rawRefresh = parseCookies(req.headers.cookie)[PLATFORM_REFRESH_COOKIE];
+  if (rawRefresh) await revokeRefreshToken(rawRefresh).catch(() => undefined);
+  clearAuthCookies(res, PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE);
+  return res.json({ ok: true });
+}));
+
 router.use(asyncRoute(async (req, res, next) => {
-  const [scheme, token] = String(req.headers.authorization || '').split(' ');
-  if (scheme !== 'Bearer' || !token || !process.env.JWT_SECRET) {
+  const [scheme, bearer] = String(req.headers.authorization || '').split(' ');
+  const cookieToken = parseCookies(req.headers.cookie)[PLATFORM_ACCESS_COOKIE];
+  const token = scheme === 'Bearer' && bearer ? bearer : cookieToken;
+  if (!token || !process.env.JWT_SECRET) {
     return res.status(401).json({ error: 'Platform admin sign-in required.' });
   }
   try {

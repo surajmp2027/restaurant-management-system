@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import type { Server as SocketServer } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
+import { ACCESS_COOKIE, parseCookies } from '../lib/cookies.js';
 import { isValidObjectId } from '../lib/serializers.js';
 
 export const restaurantRoom = (restaurantId: string) => `restaurant:${restaurantId}`;
@@ -11,7 +12,9 @@ export const publicSiteRoom = (restaurantId: string) => `site:${restaurantId}`;
 export function configureSocketIO(io: SocketServer) {
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth?.token as string | undefined;
+      const authToken = socket.handshake.auth?.token as string | undefined;
+      const cookieToken = parseCookies(socket.handshake.headers.cookie)[ACCESS_COOKIE];
+      const token = authToken || cookieToken;
       if (!process.env.JWT_SECRET) return next(new Error('Unauthorized'));
 
       if (token) {

@@ -22,6 +22,7 @@ import {
   defaultPermissionsForRole,
   getStaffAssignmentsMap,
   getStaffPermissionsMap,
+  requireModulePermission,
   sanitizePermissions,
   saveStaffAssignments,
   saveStaffPermissions,
@@ -99,6 +100,9 @@ router.patch('/auth/staff/:id/permissions', asyncRoute(async (req, res) => {
     select: { id: true, name: true, role: true },
   });
   if (!target) return res.status(404).json({ error: 'Staff member not found.' });
+  if (target.id === req.auth!.id) {
+    return res.status(403).json({ error: 'You cannot edit your own section access.' });
+  }
   if (['hotel-superadmin', 'admin'].includes(target.role) && req.auth!.role !== 'hotel-superadmin') {
     return res.status(403).json({ error: 'Cannot restrict a superadmin account.' });
   }
@@ -416,7 +420,7 @@ router.delete('/auth/push-subscriptions', asyncRoute(async (req, res) => {
   return res.json({ ok: true });
 }));
 
-router.get('/reports/daily', requireHotelManagement, asyncRoute(async (req, res) => {
+router.get('/reports/daily', requireHotelManagement, requireModulePermission('Reports'), asyncRoute(async (req, res) => {
   const day = parseDate(req.query.date) || new Date();
   const from = new Date(day);
   from.setHours(0, 0, 0, 0);

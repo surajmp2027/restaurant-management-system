@@ -71,11 +71,11 @@ export default function FloorManagement({
       .then((res) => {
         if (res.floors && res.floors.length > 0) setSavedFloors(res.floors);
       })
-      .catch(() => {});
+      .catch(() => { });
     if (canEdit) {
       void apiFetch<{ staff: { id: string; name: string; role: string; active: boolean; assignedFloors?: string[]; assignedTableIds?: string[] }[] }>("/auth/staff", { token: token() })
         .then((res) => setStaffList((res.staff || []).filter((s) => s.active)))
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [canEdit]);
   const floors = useMemo(() => {
@@ -306,11 +306,10 @@ export default function FloorManagement({
           {hasOwnAssignments && (
             <button
               onClick={() => setShowAllTables((v) => !v)}
-              className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold ${
-                !showAllTables
+              className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold ${!showAllTables
                   ? "border-moss bg-leaf text-moss"
                   : "border-ink/15 bg-white hover:bg-paper"
-              }`}
+                }`}
             >
               {showAllTables ? "Show my tables" : "My tables · Show all"}
             </button>
@@ -430,9 +429,9 @@ export default function FloorManagement({
             {viewMode === "2d" ? (
               <div
                 onDragOver={(event) => event.preventDefault()}
-                className="relative min-h-[340px] overflow-x-auto overflow-y-hidden rounded-lg border border-dashed border-ink/15 bg-[linear-gradient(#18332f08_1px,transparent_1px),linear-gradient(90deg,#18332f08_1px,transparent_1px)] bg-[size:32px_32px] sm:min-h-[520px]"
+                className="floor-grid-2d relative min-h-[340px] overflow-x-auto overflow-y-hidden rounded-lg border border-dashed border-ink/15 sm:min-h-[520px]"
               >
-                <span className="absolute left-3 top-3 text-[8px] font-bold tracking-[.16em] text-ink/35">
+                <span className="absolute left-3 top-3 rounded bg-paper/80 px-2 py-0.5 text-[9px] font-bold tracking-[.16em] text-ink/70">
                   {floor.toUpperCase()}
                 </span>
                 {floorTables.map((table, index) => (
@@ -479,7 +478,7 @@ export default function FloorManagement({
                 className="relative grid min-h-[360px] select-none place-items-center overflow-hidden rounded-lg border border-ink/10 bg-gradient-to-b from-[#e4ece4] via-[#eef3ed] to-[#d6e1d7] sm:min-h-[540px]"
                 style={{ perspective: "1000px", cursor: orbiting ? "grabbing" : "grab" }}
               >
-                <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5 rounded-lg bg-white/90 px-2.5 py-1.5 text-[10px] font-semibold text-ink/75 shadow-sm backdrop-blur">
+                <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-ink shadow-sm">
                   <span className="hidden sm:inline">Drag to orbit · Scroll to zoom</span>
                   <span className="sm:hidden">Drag 3D</span>
                   <button
@@ -741,11 +740,11 @@ export default function FloorManagement({
                                           cur.map((m) =>
                                             m.id === member.id
                                               ? {
-                                                  ...m,
-                                                  assignedTableIds: direct
-                                                    ? (m.assignedTableIds || []).filter((tid) => tid !== selected.apiId)
-                                                    : [...(m.assignedTableIds || []), selected.apiId!],
-                                                }
+                                                ...m,
+                                                assignedTableIds: direct
+                                                  ? (m.assignedTableIds || []).filter((tid) => tid !== selected.apiId)
+                                                  : [...(m.assignedTableIds || []), selected.apiId!],
+                                              }
                                               : m,
                                           ),
                                         );
@@ -1151,17 +1150,8 @@ function Field({
 }
 
 function roleCanEdit() {
-  try {
-    const token = localStorage.getItem("websone-token") || "";
-    const role = JSON.parse(
-      atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
-    ).role;
-    return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(
-      role,
-    );
-  } catch {
-    return false;
-  }
+  const role = localStorage.getItem("websone-role") || "";
+  return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
 }
 
 function mapTable(table: Record<string, unknown>): FloorTable {

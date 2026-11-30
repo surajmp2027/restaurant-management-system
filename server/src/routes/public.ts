@@ -11,6 +11,7 @@ import { resolveAssignedStaffIdsForTable } from '../lib/staff-permissions.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
+import { recordAudit } from '../lib/audit.js';
 import { getActiveTableReservation } from './waitlist.js';
 import { publicSiteRoom, restaurantRoom, tableRoom } from '../realtime/socket.js';
 
@@ -245,6 +246,16 @@ router.post('/tables/:code/orders', orderLimiter, validateBody(createOrderSchema
         where: { id: updatedIng.id },
         data: { stock: nextStock },
       });
+      await recordAudit({
+        restaurantId: table.restaurantId,
+        actorId: 'system',
+        actorName: `Order ${order.orderNumber}`,
+        actorRole: 'guest',
+        action: 'inventory.updated',
+        targetType: 'Ingredient',
+        targetId: saved.id,
+        details: `${saved.name}: stock ${updatedIng.stock} -> ${saved.stock} ${saved.unit} (-${used} from ${order.orderNumber})`,
+      }).catch(() => undefined);
       if (saved.stock <= saved.lowStockThreshold) {
         io.to(restaurantRoom(table.restaurantId)).emit('inventory:low', {
           ingredientId: saved.id,
@@ -252,6 +263,11 @@ router.post('/tables/:code/orders', orderLimiter, validateBody(createOrderSchema
           stock: saved.stock,
           unit: saved.unit,
         });
+        void sendPushToRestaurant(table.restaurantId, {
+          title: 'Low-stock alert',
+          body: `${saved.name} is down to ${saved.stock} ${saved.unit}.`,
+          data: { ingredientId: saved.id },
+        }).catch(() => undefined);
       }
     }
   }

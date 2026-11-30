@@ -7,7 +7,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
-import { getStaffAssignmentsMap, saveStaffAssignments } from '../lib/staff-permissions.js';
+import { getStaffAssignmentsMap, requireModulePermission, saveStaffAssignments } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom } from '../realtime/socket.js';
 
@@ -95,6 +95,7 @@ const floorRenameSchema = z.object({
 
 router.post(
   '/floors',
+  requireModulePermission('Floor'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(floorNameSchema),
   asyncRoute(async (req, res) => {
@@ -113,6 +114,7 @@ router.post(
 
 router.patch(
   '/floors',
+  requireModulePermission('Floor'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(floorRenameSchema),
   asyncRoute(async (req, res) => {
@@ -138,6 +140,7 @@ router.patch(
 
 router.delete(
   '/floors',
+  requireModulePermission('Floor'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(floorNameSchema),
   asyncRoute(async (req, res) => {
@@ -213,6 +216,7 @@ router.patch(
 
 router.post(
   '/',
+  requireModulePermission('Floor'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(createTableSchema),
   asyncRoute(async (req, res) => {
