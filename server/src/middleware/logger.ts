@@ -1,4 +1,4 @@
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NextFunction, Request, Response } from 'express';
@@ -16,7 +16,9 @@ const SENSITIVE_KEYS = new Set([
   'keys',
 ]);
 const MAX_LOG_BODY_LEN = 1500;
+const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024;
 let dirReady = false;
+let writesSinceCheck = 0;
 
 function redact(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redact);
@@ -49,6 +51,14 @@ async function writeLocalLog(entry: string) {
     if (!dirReady) {
       await mkdir(logDir, { recursive: true });
       dirReady = true;
+    }
+    writesSinceCheck += 1;
+    if (writesSinceCheck >= 100) {
+      writesSinceCheck = 0;
+      const info = await stat(logFile).catch(() => null);
+      if (info && info.size >= MAX_LOG_FILE_BYTES) {
+        await rename(logFile, `${logFile}.1`).catch(() => undefined);
+      }
     }
     await appendFile(logFile, `${entry}\n`, 'utf8');
   } catch {

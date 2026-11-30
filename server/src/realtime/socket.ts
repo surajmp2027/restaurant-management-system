@@ -5,6 +5,7 @@ import { isValidObjectId } from '../lib/serializers.js';
 
 export const restaurantRoom = (restaurantId: string) => `restaurant:${restaurantId}`;
 export const tableRoom = (tableId: string) => `table:${tableId}`;
+export const publicMenuRoom = (restaurantId: string) => `menu:${restaurantId}`;
 
 export function configureSocketIO(io: SocketServer) {
   io.use(async (socket, next) => {
@@ -48,6 +49,9 @@ export function configureSocketIO(io: SocketServer) {
 
   io.on('connection', (socket) => {
     if (socket.data.staffSocket) socket.join(restaurantRoom(socket.data.restaurantId));
-    else if (socket.data.tableId) socket.join(tableRoom(socket.data.tableId));
+    else if (socket.data.tableId) {
+      socket.join(tableRoom(socket.data.tableId));
+      socket.join(publicMenuRoom(socket.data.restaurantId));
+    }
   });
 }

@@ -6,7 +6,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { requireRoles } from '../middleware/auth.js';
-import { restaurantRoom } from '../realtime/socket.js';
+import { publicMenuRoom, restaurantRoom } from '../realtime/socket.js';
 
 const router = Router();
 
@@ -51,13 +51,135 @@ const updateMenuSchema = createMenuSchema.partial().refine(
   { message: 'Provide at least one editable menu field.' },
 );
 
+const DEFAULT_CATEGORIES = ['Small plates', 'Mains', 'Desserts', 'Drinks'];
+
+async function getRestaurantCategories(restaurantId: string, itemCategories: string[] = []): Promise<string[]> {
+  try {
+    const raw = await prisma.$runCommandRaw({
+      find: 'Restaurant',
+      filter: { _id: { $oid: restaurantId } },
+      projection: { 'settings.menuCategories': 1 },
+      limit: 1,
+    }) as { cursor?: { firstBatch?: Array<{ settings?: { menuCategories?: unknown } }> } };
+    const stored = raw?.cursor?.firstBatch?.[0]?.settings?.menuCategories;
+    if (Array.isArray(stored) && stored.length > 0) {
+      const clean = stored.map((c) => String(c).trim()).filter(Boolean);
+      const merged = [...clean];
+      for (const cat of itemCategories) {
+        if (cat && !merged.some((m) => m.toLowerCase() === cat.toLowerCase())) merged.push(cat);
+      }
+      return merged;
+    }
+  } catch {
+    // Fall back to defaults + existing item categories
+  }
+  const merged = [...DEFAULT_CATEGORIES];
+  for (const cat of itemCategories) {
+    if (cat && !merged.some((m) => m.toLowerCase() === cat.toLowerCase())) merged.push(cat);
+  }
+  return merged;
+}
+
+async function saveRestaurantCategories(restaurantId: string, categories: string[]): Promise<void> {
+  await prisma.$runCommandRaw({
+    update: 'Restaurant',
+    updates: [
+      {
+        q: { _id: { $oid: restaurantId } },
+        u: { $set: { 'settings.menuCategories': categories } },
+      },
+    ],
+  });
+}
+
 router.get('/', asyncRoute(async (req, res) => {
   const items = await prisma.menuItem.findMany({
     where: { restaurantId: req.auth!.restaurantId },
     orderBy: [{ category: 'asc' }, { name: 'asc' }],
   });
-  return res.json({ items: withMongoIds(items) });
+  const categories = await getRestaurantCategories(
+    req.auth!.restaurantId,
+    items.map((i) => i.category),
+  );
+  return res.json({ items: withMongoIds(items), categories });
 }));
+
+const categoryCreateSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+});
+
+const categoryRenameSchema = z.object({
+  oldName: z.string().trim().min(1).max(60),
+  newName: z.string().trim().min(1).max(60),
+});
+
+router.post(
+  '/categories',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(categoryCreateSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { name } = req.body as { name: string };
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { category: true } });
+    const current = await getRestaurantCategories(restaurantId, items.map((i) => i.category));
+    if (current.some((c) => c.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: 'This category already exists.' });
+    }
+    const next = [...current, name];
+    await saveRestaurantCategories(restaurantId, next);
+    return res.status(201).json({ categories: next });
+  }),
+);
+
+router.patch(
+  '/categories',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(categoryRenameSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { oldName, newName } = req.body as { oldName: string; newName: string };
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { category: true } });
+    const current = await getRestaurantCategories(restaurantId, items.map((i) => i.category));
+    const idx = current.findIndex((c) => c.toLowerCase() === oldName.toLowerCase());
+    if (idx === -1) return res.status(404).json({ error: 'Category not found.' });
+    if (current.some((c, i) => i !== idx && c.toLowerCase() === newName.toLowerCase())) {
+      return res.status(409).json({ error: 'A category with that name already exists.' });
+    }
+    const exactOld = current[idx];
+    const next = current.map((c, i) => (i === idx ? newName : c));
+    await saveRestaurantCategories(restaurantId, next);
+    await prisma.menuItem.updateMany({
+      where: { restaurantId, category: exactOld },
+      data: { category: newName },
+    });
+    return res.json({ categories: next });
+  }),
+);
+
+router.delete(
+  '/categories',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(categoryCreateSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { name } = req.body as { name: string };
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { category: true } });
+    const current = await getRestaurantCategories(restaurantId, items.map((i) => i.category));
+    const idx = current.findIndex((c) => c.toLowerCase() === name.toLowerCase());
+    if (idx === -1) return res.status(404).json({ error: 'Category not found.' });
+    const exactOld = current[idx];
+    const next = current.filter((_, i) => i !== idx);
+    if (next.length === 0) {
+      return res.status(400).json({ error: 'Keep at least one menu category.' });
+    }
+    await saveRestaurantCategories(restaurantId, next);
+    await prisma.menuItem.updateMany({
+      where: { restaurantId, category: exactOld },
+      data: { category: next[0] },
+    });
+    return res.json({ categories: next });
+  }),
+);
 
 router.post(
   '/',
@@ -98,8 +220,7 @@ router.patch(
     });
     const payload = withMongoId(item);
     const io = req.app.get('io') as SocketServer;
-    io.to(restaurantRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
-    io.emit('menu:updated', { restaurantId: req.auth!.restaurantId, item: payload });
+    io.to(restaurantRoom(req.auth!.restaurantId)).to(publicMenuRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
     return res.json({ item: payload });
   }),
 );

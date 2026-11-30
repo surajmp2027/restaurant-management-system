@@ -29,3 +29,33 @@ export function effectiveMenuPrice(
   }
   return { effectivePrice: item.price, isHappyHour: false };
 }
+
+export interface MenuOptionGroup {
+  name: string;
+  choices: Array<{ name: string; priceDelta: number }>;
+}
+
+/** Resolves selected option labels against authoritative DB menu options, ignoring client priceDelta values. */
+export function resolveMenuOptions(
+  menuOptions: MenuOptionGroup[] | undefined,
+  requestedOptions: Array<{ name: string; priceDelta?: number }> | undefined,
+): Array<{ name: string; priceDelta: number }> {
+  if (!Array.isArray(requestedOptions) || !requestedOptions.length || !Array.isArray(menuOptions)) {
+    return [];
+  }
+  const choiceMap = new Map<string, number>();
+  for (const group of menuOptions) {
+    for (const choice of group.choices || []) {
+      choiceMap.set(`${group.name}: ${choice.name}`, Number(choice.priceDelta || 0));
+      choiceMap.set(choice.name, Number(choice.priceDelta || 0));
+    }
+  }
+  const resolved: Array<{ name: string; priceDelta: number }> = [];
+  for (const reqOpt of requestedOptions) {
+    const label = String(reqOpt.name || '').trim();
+    if (choiceMap.has(label)) {
+      resolved.push({ name: label, priceDelta: Math.max(0, choiceMap.get(label)!) });
+    }
+  }
+  return resolved;
+}

@@ -10,7 +10,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { storePushSubscription } from '../lib/push.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
-import { restaurantRoom } from '../realtime/socket.js';
+import { publicMenuRoom, restaurantRoom } from '../realtime/socket.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -291,8 +291,8 @@ async function saveMenuImage(req: Request, res: Response, next: NextFunction) {
     const imageUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
     const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { imageUrl } });
     const io = req.app.get('io') as SocketServer;
-    io.to(restaurantRoom(req.auth!.restaurantId)).emit('menu:updated', withMongoId(updated));
-    io.emit('menu:updated', { restaurantId: req.auth!.restaurantId, item: withMongoId(updated) });
+    const payload = withMongoId(updated);
+    io.to(restaurantRoom(req.auth!.restaurantId)).to(publicMenuRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
     return res.json({ imageUrl });
   } catch (error) {
     return next(error);

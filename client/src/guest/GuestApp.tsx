@@ -111,6 +111,11 @@ export default function GuestApp() {
   const [optionItem, setOptionItem] = useState<MenuItem | null>(null);
   const [guestId] = useState(() => localStorage.getItem("websone-guest-id") || (() => { const id = `g_${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem("websone-guest-id", id); return id; })());
   const [payingOnline, setPayingOnline] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
 
   const notify = (text: string) => {
     setNotice(text);
@@ -402,19 +407,24 @@ export default function GuestApp() {
       );
     }
   };
-  const submitReview = async (rating: number) => {
+  const submitReview = async (rating: number, comment = ""): Promise<boolean> => {
+    setReviewSubmitting(true);
     try {
       await apiFetch(
         `/public/tables/${encodeURIComponent(tableCode)}/reviews`,
-        { method: "POST", body: { rating } },
+        { method: "POST", body: { rating, comment } },
       );
       notify("Thank you for sharing your feedback.");
+      return true;
     } catch (requestError) {
       notify(
         requestError instanceof Error
           ? requestError.message
           : "Review could not be sent.",
       );
+      return false;
+    } finally {
+      setReviewSubmitting(false);
     }
   };
 
@@ -560,17 +570,73 @@ export default function GuestApp() {
             </button>
           </div>
           <button
-            onClick={() =>
-              notify(
-                "Thank you for visiting. Feedback link will be available after settlement.",
-              )
-            }
+            onClick={() => setReviewOpen((open) => !open)}
             className="mt-5 flex items-center gap-2 text-xs font-bold text-moss"
           >
             <Star size={15} />
-            Share a quick review
+            {reviewSubmitted ? "Review submitted · Edit" : "Share a quick review"}
           </button>
+          {reviewOpen && (
+            <section className="mt-3 rounded-xl border border-ink/10 bg-white p-4">
+              <div className="flex items-center justify-between">
+                <b className="text-xs">Rate your experience</b>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
+                      onClick={() => setReviewRating(star)}
+                      className={`text-lg leading-none ${star <= reviewRating ? "text-coral" : "text-ink/20"}`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Tell us what you liked or what we can improve (optional)"
+                className="mt-3 w-full rounded-lg border border-ink/15 p-2.5 text-xs"
+              />
+              <div className="mt-2.5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReviewOpen(false)}
+                  className="rounded-lg border border-ink/15 px-3 py-1.5 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={reviewSubmitting}
+                  onClick={() => {
+                    void submitReview(reviewRating, reviewComment).then((ok) => {
+                      if (ok) {
+                        setReviewSubmitted(true);
+                        setReviewOpen(false);
+                      }
+                    });
+                  }}
+                  className="rounded-lg bg-ink px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {reviewSubmitting ? "Sending…" : "Submit review"}
+                </button>
+              </div>
+            </section>
+          )}
         </main>
+        {notice && (
+          <div
+            role="status"
+            className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-4 py-3 text-xs font-bold text-white shadow-lg"
+          >
+            {notice}
+          </div>
+        )}
       </div>
     );
 
@@ -814,47 +880,66 @@ export default function GuestApp() {
                         : "none listed"}
                     </button>
                   </div>
-                  <div className="flex items-end">
+                  <div className="flex flex-col items-end justify-end gap-1">
                     {cart[item._id] ? (
-                      <div className="flex items-center gap-2 rounded-lg border border-ink/10 px-2 py-1">
-                        <button
-                          onClick={() =>
-                            setCart((current) => ({
-                              ...current,
-                              [item._id]: Math.max(0, current[item._id] - 1),
-                            }))
-                          }
-                          aria-label="Remove"
-                        >
-                          −
-                        </button>
-                        <b className="text-xs">{cart[item._id]}</b>
-                        <button
-                          onClick={() =>
-                            setCart((current) => ({
-                              ...current,
-                              [item._id]: current[item._id] + 1,
-                            }))
-                          }
-                          aria-label="Add"
-                        >
-                          +
-                        </button>
-                      </div>
+                      <>
+                        <div className="flex items-center gap-2 rounded-lg border border-ink/10 px-2 py-1">
+                          <button
+                            onClick={() =>
+                              setCart((current) => ({
+                                ...current,
+                                [item._id]: Math.max(0, current[item._id] - 1),
+                              }))
+                            }
+                            aria-label="Remove"
+                          >
+                            −
+                          </button>
+                          <b className="text-xs">{cart[item._id]}</b>
+                          <button
+                            onClick={() =>
+                              setCart((current) => ({
+                                ...current,
+                                [item._id]: current[item._id] + 1,
+                              }))
+                            }
+                            aria-label="Add"
+                          >
+                            +
+                          </button>
+                        </div>
+                        {item.options && item.options.length > 0 && (
+                          <button
+                            onClick={() => setOptionItem(item)}
+                            className="text-[9px] font-bold text-moss underline"
+                          >
+                            {(selectedOptions[item._id] || []).length > 0
+                              ? `Customize (${selectedOptions[item._id].length})`
+                              : "Customize"}
+                          </button>
+                        )}
+                      </>
                     ) : (
-                      <button
-                        onClick={() => {
-                          if (item.options && item.options.length > 0) {
-                            setOptionItem(item);
-                          } else {
-                            setCart((current) => ({ ...current, [item._id]: 1 }));
-                            void syncSharedItem(item, 1);
-                          }
-                        }}
-                        className="flex items-center gap-1 rounded-lg border border-moss px-2 py-1.5 text-[9px] font-bold text-moss"
-                      >
-                        ADD <Plus size={11} />
-                      </button>
+                      <>
+                        <button
+                          onClick={() => {
+                            if (item.options && item.options.length > 0) {
+                              setOptionItem(item);
+                            } else {
+                              setCart((current) => ({ ...current, [item._id]: 1 }));
+                              void syncSharedItem(item, 1);
+                            }
+                          }}
+                          className="flex items-center gap-1 rounded-lg border border-moss px-2 py-1.5 text-[9px] font-bold text-moss"
+                        >
+                          ADD <Plus size={11} />
+                        </button>
+                        {item.options && item.options.length > 0 && (
+                          <span className="text-[8px] font-semibold text-ink/45">
+                            Customizable
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </article>
@@ -895,27 +980,38 @@ export default function GuestApp() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
           <section className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
-              <b className="text-sm">{optionItem.name}</b>
+              <div>
+                <b className="text-sm">{optionItem.name}</b>
+                <p className="m-0 text-[10px] text-ink/55">
+                  Base {formatMoney(optionItem.effectivePrice ?? optionItem.price)}
+                  {(selectedOptions[optionItem._id] || []).length > 0 &&
+                    ` + Add-ons ${formatMoney(
+                      (selectedOptions[optionItem._id] || []).reduce((s, o) => s + (o.priceDelta || 0), 0),
+                    )}`}
+                </p>
+              </div>
               <button onClick={() => setOptionItem(null)} aria-label="Close"><X size={16} /></button>
             </div>
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 max-h-64 space-y-3 overflow-y-auto pr-1">
               {optionItem.options?.map((opt) => (
                 <div key={opt.name}>
-                  <small className="block text-[10px] font-bold text-ink/55">{opt.name}</small>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
+                  <small className="block text-[10px] font-bold uppercase tracking-wider text-ink/55">{opt.name}</small>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {opt.choices.map((ch) => {
-                      const active = (selectedOptions[optionItem._id] || []).some((s) => s.name === `${opt.name}: ${ch.name}`);
+                      const label = `${opt.name}: ${ch.name}`;
+                      const active = (selectedOptions[optionItem._id] || []).some((s) => s.name === label);
                       return (
                         <button
                           key={ch.name}
+                          type="button"
                           onClick={() =>
-                            setSelectedOptions((cur) => ({
-                              ...cur,
-                              [optionItem._id]: [
-                                ...(cur[optionItem._id] || []).filter((s) => !s.name.startsWith(`${opt.name}: `)),
-                                { name: `${opt.name}: ${ch.name}`, priceDelta: ch.priceDelta },
-                              ],
-                            }))
+                            setSelectedOptions((cur) => {
+                              const currentList = cur[optionItem._id] || [];
+                              const nextList = active
+                                ? currentList.filter((s) => s.name !== label)
+                                : [...currentList, { name: label, priceDelta: ch.priceDelta }];
+                              return { ...cur, [optionItem._id]: nextList };
+                            })
                           }
                           className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${active ? "border-moss bg-leaf text-moss" : "border-ink/15"}`}
                         >
@@ -929,13 +1025,14 @@ export default function GuestApp() {
             </div>
             <button
               onClick={() => {
-                setCart((cur) => ({ ...cur, [optionItem._id]: (cur[optionItem._id] || 0) + 1 }));
-                void syncSharedItem(optionItem, (cart[optionItem._id] || 0) + 1);
+                const nextQty = cart[optionItem._id] ? cart[optionItem._id] : 1;
+                setCart((cur) => ({ ...cur, [optionItem._id]: nextQty }));
+                void syncSharedItem(optionItem, nextQty);
                 setOptionItem(null);
               }}
               className="mt-5 w-full rounded-lg bg-ink py-3 text-xs font-bold text-white"
             >
-              Add to order · {formatMoney(itemPrice(optionItem))}
+              {cart[optionItem._id] ? "Update item" : "Add to order"} · {formatMoney(itemPrice(optionItem))}
             </button>
           </section>
         </div>
@@ -981,14 +1078,22 @@ export default function GuestApp() {
                 .filter(([, quantity]) => quantity > 0)
                 .map(([id, quantity]) => {
                   const item = menu.find((entry) => entry._id === id);
+                  const opts = selectedOptions[id] || [];
                   return (
                     item && (
-                      <p key={id} className="m-0 flex justify-between text-xs">
-                        <span>
-                          {quantity}× {item.name}
-                        </span>
-                        <b>{formatMoney(item.price * quantity)}</b>
-                      </p>
+                      <div key={id} className="text-xs">
+                        <p className="m-0 flex justify-between">
+                          <span>
+                            {quantity}× {item.name}
+                          </span>
+                          <b>{formatMoney(itemPrice(item) * quantity)}</b>
+                        </p>
+                        {opts.length > 0 && (
+                          <p className="m-0 mt-0.5 text-[10px] text-ink/55">
+                            {opts.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${formatMoney(o.priceDelta)})` : ""}`).join(", ")}
+                          </p>
+                        )}
+                      </div>
                     )
                   );
                 })}

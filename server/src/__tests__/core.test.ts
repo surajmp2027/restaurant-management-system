@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { effectiveMenuPrice, isWithinTimeWindow } from '../lib/menu-pricing.js';
+import { effectiveMenuPrice, isWithinTimeWindow, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { isValidObjectId, param, withMongoId } from '../lib/serializers.js';
 import { formatZodError } from '../lib/validate.js';
 import { sanitizeValue } from '../middleware/security.js';
@@ -23,6 +23,11 @@ describe('menu-pricing', () => {
     expect(isWithinTimeWindow('22:00', '02:00', lateNight)).toBe(true);
     expect(isWithinTimeWindow('22:00', '02:00', earlyMorning)).toBe(true);
     expect(isWithinTimeWindow('22:00', '02:00', midday)).toBe(false);
+  });
+  it('ignores client-supplied negative priceDelta and uses DB option price', () => {
+    const dbOptions = [{ name: 'Size', choices: [{ name: 'Large', priceDelta: 50 }] }];
+    const tampered = [{ name: 'Size: Large', priceDelta: -999 }, { name: 'Fake', priceDelta: -500 }];
+    expect(resolveMenuOptions(dbOptions, tampered)).toEqual([{ name: 'Size: Large', priceDelta: 50 }]);
   });
 });
 

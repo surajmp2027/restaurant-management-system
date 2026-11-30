@@ -8,11 +8,12 @@ datasource db {
 }
 
 type RestaurantSettings {
-  taxRate       Float  @default(0.05)
-  serviceCharge Float  @default(0)
-  wifiSsid      String @default("")
-  wifiPassword  String @default("")
-  currency      String @default("INR")
+  taxRate        Float    @default(0.05)
+  serviceCharge  Float    @default(0)
+  wifiSsid       String   @default("")
+  wifiPassword   String   @default("")
+  currency       String   @default("INR")
+  menuCategories String[] @default(["Small plates", "Mains", "Desserts", "Drinks"])
 }
 
 type MenuChoice {

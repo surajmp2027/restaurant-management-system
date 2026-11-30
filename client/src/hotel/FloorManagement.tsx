@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Box, Check, Grid2X2, Plus, QrCode, RotateCcw, Users, X } from "lucide-react";
+import { Box, Check, FolderKanban, Grid2X2, Pencil, Plus, QrCode, RotateCcw, Trash2, Users, X } from "lucide-react";
 import { apiFetch } from "../api";
 import { useLanguage } from "../i18n";
 import WaitlistPanel from "./WaitlistPanel";
@@ -47,16 +47,94 @@ export default function FloorManagement({
   const [saving, setSaving] = useState(false);
   const [activeFloor, setActiveFloor] = useState("");
   const [targetTableId, setTargetTableId] = useState("");
+  const [savedFloors, setSavedFloors] = useState<string[]>([]);
+  const [sectionManagerOpen, setSectionManagerOpen] = useState(false);
+  const [newSectionName, setNewSectionName] = useState("");
+  const [renamingSection, setRenamingSection] = useState<{ oldName: string; newName: string } | null>(null);
+  const [sectionError, setSectionError] = useState("");
   const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [tilt, setTilt] = useState(58);
   const [yaw, setYaw] = useState(-32);
   const [zoom, setZoom] = useState(1);
   const [orbiting, setOrbiting] = useState<{ x: number; y: number; tilt: number; yaw: number } | null>(null);
   const canEdit = roleCanEdit();
-  const floors = useMemo(
-    () => [...new Set(tables.map((table) => table.floor).filter(Boolean))],
-    [tables],
-  );
+  useEffect(() => {
+    void apiFetch<{ tables: Record<string, unknown>[]; floors?: string[] }>("/tables", { token: token() })
+      .then((res) => {
+        if (res.floors && res.floors.length > 0) setSavedFloors(res.floors);
+      })
+      .catch(() => {});
+  }, []);
+  const floors = useMemo(() => {
+    const merged = [...savedFloors];
+    for (const table of tables) {
+      if (table.floor && !merged.some((f) => f.toLowerCase() === table.floor.toLowerCase())) {
+        merged.push(table.floor);
+      }
+    }
+    return merged.length > 0 ? merged : ["Main dining room"];
+  }, [savedFloors, tables]);
+  const createFloorSection = async (name: string): Promise<string | null> => {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    try {
+      const res = await apiFetch<{ floors: string[] }>("/tables/floors", {
+        method: "POST",
+        token: token(),
+        body: { name: trimmed },
+      });
+      setSavedFloors(res.floors);
+      setSectionError("");
+      notify(`Section "${trimmed}" added`);
+      return trimmed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not add section.";
+      setSectionError(msg);
+      setError(msg);
+      return null;
+    }
+  };
+  const saveRenameSection = async () => {
+    if (!renamingSection) return;
+    const newName = renamingSection.newName.trim();
+    if (!newName) return setSectionError("Section name cannot be empty.");
+    try {
+      const res = await apiFetch<{ floors: string[] }>("/tables/floors", {
+        method: "PATCH",
+        token: token(),
+        body: { oldName: renamingSection.oldName, newName },
+      });
+      setSavedFloors(res.floors);
+      onTablesChange((cur) =>
+        cur.map((tItem) => (tItem.floor === renamingSection.oldName ? { ...tItem, floor: newName } : tItem)),
+      );
+      if (activeFloor === renamingSection.oldName) setActiveFloor(newName);
+      setRenamingSection(null);
+      setSectionError("");
+      notify(`Section renamed to "${newName}"`);
+    } catch (err) {
+      setSectionError(err instanceof Error ? err.message : "Could not rename section.");
+    }
+  };
+  const deleteFloorSection = async (name: string) => {
+    try {
+      const res = await apiFetch<{ floors: string[] }>("/tables/floors", {
+        method: "DELETE",
+        token: token(),
+        body: { name },
+      });
+      setSavedFloors(res.floors);
+      const fallback = res.floors[0] || "Main dining room";
+      onTablesChange((cur) =>
+        cur.map((tItem) => (tItem.floor === name ? { ...tItem, floor: fallback } : tItem)),
+      );
+      if (activeFloor === name) setActiveFloor(fallback);
+      setSectionError("");
+      notify(`Section "${name}" removed`);
+    } catch (err) {
+      setSectionError(err instanceof Error ? err.message : "Could not delete section.");
+    }
+  };
   const floor = activeFloor || floors[0] || "Main dining room";
   const floorTables = tables.filter((table) => table.floor === floor);
   const selected = tables.find((table) => table.apiId === selectedId) || null;
@@ -212,6 +290,19 @@ export default function FloorManagement({
             >
               <QrCode size={15} />
               Table QR codes
+            </button>
+          )}
+          {canEdit && (
+            <button
+              onClick={() => {
+                setSectionError("");
+                setRenamingSection(null);
+                setSectionManagerOpen(true);
+              }}
+              className="flex items-center gap-2 rounded-lg border border-ink/15 bg-white px-4 py-2.5 text-xs font-bold hover:bg-paper"
+            >
+              <FolderKanban size={15} />
+              Sections
             </button>
           )}
           {canEdit && (
@@ -547,10 +638,16 @@ export default function FloorManagement({
                       value={draft.seats}
                       onChange={(value) => setDraft({ ...draft, seats: value })}
                     />
-                    <Field
+                    <FloorSectionField
                       label={t("floor.section")}
                       value={draft.floor}
+                      floors={floors}
                       onChange={(value) => setDraft({ ...draft, floor: value })}
+                      onCreate={async (name) => {
+                        const created = await createFloorSection(name);
+                        if (created) setDraft((d) => ({ ...d, floor: created }));
+                        return created;
+                      }}
                     />
                     <label className="block text-[10px] font-bold">
                       {t("floor.status")}
@@ -716,10 +813,16 @@ export default function FloorManagement({
                 value={draft.seats}
                 onChange={(value) => setDraft({ ...draft, seats: value })}
               />
-              <Field
+              <FloorSectionField
                 label="Floor / section"
                 value={draft.floor}
+                floors={floors}
                 onChange={(value) => setDraft({ ...draft, floor: value })}
+                onCreate={async (name) => {
+                  const created = await createFloorSection(name);
+                  if (created) setDraft((d) => ({ ...d, floor: created }));
+                  return created;
+                }}
               />
             </div>
             <button
@@ -733,7 +836,199 @@ export default function FloorManagement({
           </section>
         </div>
       )}
+      {sectionManagerOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+            <header className="mb-4 flex items-start justify-between">
+              <div>
+                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">
+                  FLOOR SETUP
+                </p>
+                <h2 className="m-0 font-display text-xl font-extrabold">
+                  Manage floor / sections
+                </h2>
+              </div>
+              <button onClick={() => setSectionManagerOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </header>
+            <div className="flex gap-2">
+              <input
+                value={newSectionName}
+                onChange={(e) => setNewSectionName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    void createFloorSection(newSectionName).then((created) => {
+                      if (created) setNewSectionName("");
+                    });
+                  }
+                }}
+                placeholder="New section (e.g. Rooftop, Patio)"
+                className="flex-1 rounded-lg border border-ink/15 px-3 py-2 text-xs"
+              />
+              <button
+                onClick={() => {
+                  void createFloorSection(newSectionName).then((created) => {
+                    if (created) setNewSectionName("");
+                  });
+                }}
+                className="rounded-lg bg-ink px-3.5 py-2 text-xs font-bold text-white"
+              >
+                Add
+              </button>
+            </div>
+            {sectionError && (
+              <p role="alert" className="mt-2 rounded-lg bg-orange-50 p-2.5 text-xs text-coral">
+                {sectionError}
+              </p>
+            )}
+            <div className="mt-4 max-h-64 space-y-2 overflow-y-auto">
+              {floors.map((fl) => (
+                <div
+                  key={fl}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2"
+                >
+                  {renamingSection?.oldName === fl ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        value={renamingSection.newName}
+                        onChange={(e) =>
+                          setRenamingSection({ ...renamingSection, newName: e.target.value })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void saveRenameSection();
+                        }}
+                        className="flex-1 rounded-md border border-ink/20 px-2 py-1 text-xs"
+                        autoFocus
+                      />
+                      <button
+                        onClick={() => void saveRenameSection()}
+                        className="rounded-md bg-moss px-2.5 py-1 text-[10px] font-bold text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => setRenamingSection(null)}
+                        className="rounded-md border border-ink/15 px-2 py-1 text-[10px] font-bold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xs font-semibold">{fl}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => setRenamingSection({ oldName: fl, newName: fl })}
+                          aria-label={`Rename ${fl}`}
+                          className="rounded-md p-1.5 text-ink/55 hover:bg-paper hover:text-ink"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          onClick={() => void deleteFloorSection(fl)}
+                          disabled={floors.length <= 1}
+                          aria-label={`Delete ${fl}`}
+                          className="rounded-md p-1.5 text-ink/55 hover:bg-orange-50 hover:text-coral disabled:opacity-30"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="mb-0 mt-3 text-[10px] text-ink/50">
+              Renaming or deleting a section automatically updates tables in that section.
+            </p>
+          </section>
+        </div>
+      )}
       <WaitlistPanel notify={notify} />
+    </div>
+  );
+}
+
+function FloorSectionField({
+  label,
+  value,
+  floors,
+  onChange,
+  onCreate,
+}: {
+  label: string;
+  value: string;
+  floors: string[];
+  onChange: (value: string) => void;
+  onCreate: (name: string) => Promise<string | null>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const options = floors.includes(value) ? floors : [value, ...floors].filter(Boolean);
+  return (
+    <div className="block text-[10px] font-bold">
+      <div className="flex items-center justify-between">
+        <span>{label}</span>
+        <button
+          type="button"
+          onClick={() => {
+            setCreating((c) => !c);
+            setNewName("");
+          }}
+          className="text-[10px] font-bold text-moss hover:underline"
+        >
+          {creating ? "Cancel" : "+ New section"}
+        </button>
+      </div>
+      {creating ? (
+        <div className="mt-1.5 flex gap-1.5">
+          <input
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void onCreate(newName).then((created) => {
+                  if (created) {
+                    setCreating(false);
+                    setNewName("");
+                  }
+                });
+              }
+            }}
+            placeholder="e.g. Rooftop, Patio"
+            className="flex-1 rounded-lg border border-ink/15 p-2.5 text-xs font-normal"
+            autoFocus
+          />
+          <button
+            type="button"
+            onClick={() => {
+              void onCreate(newName).then((created) => {
+                if (created) {
+                  setCreating(false);
+                  setNewName("");
+                }
+              });
+            }}
+            className="rounded-lg bg-ink px-3 text-[10px] font-bold text-white"
+          >
+            Create
+          </button>
+        </div>
+      ) : (
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs font-normal"
+        >
+          {options.map((fl) => (
+            <option key={fl} value={fl}>
+              {fl}
+            </option>
+          ))}
+        </select>
+      )}
     </div>
   );
 }

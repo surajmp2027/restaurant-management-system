@@ -1,10 +1,11 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { Server as SocketServer } from 'socket.io';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
-import { effectiveMenuPrice } from '../lib/menu-pricing.js';
+import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
@@ -12,6 +13,9 @@ import { restaurantRoom, tableRoom } from '../realtime/socket.js';
 
 const router = Router();
 const publicTable = (code: string | string[] | undefined) => prisma.table.findUnique({ where: { publicCode: param(code) } });
+const orderLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false });
+const callStaffLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
+const reviewLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false });
 
 const orderOptionSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -97,9 +101,10 @@ router.post('/tables/:code/cart', validateBody(sharedCartSchema), asyncRoute(asy
   if (!menuItem) return res.status(404).json({ error: 'Menu item is unavailable.' });
 
   const { effectivePrice } = effectiveMenuPrice(menuItem);
-  const optionsDelta = (req.body.options as Array<{ priceDelta: number }>).reduce((sum, opt) => sum + (opt.priceDelta || 0), 0);
+  const resolvedOptions = resolveMenuOptions(menuItem.options, req.body.options);
+  const optionsDelta = resolvedOptions.reduce((sum, opt) => sum + opt.priceDelta, 0);
   const currentCart = [...(table.sharedCart || [])];
-  const optionKey = JSON.stringify(req.body.options);
+  const optionKey = JSON.stringify(resolvedOptions);
   const idx = currentCart.findIndex(
     (entry) => entry.guestId === req.body.guestId && entry.itemId === menuItem.id && JSON.stringify(entry.options) === optionKey,
   );
@@ -111,7 +116,7 @@ router.post('/tables/:code/cart', validateBody(sharedCartSchema), asyncRoute(asy
       ...currentCart[idx],
       quantity: req.body.quantity,
       notes: req.body.notes,
-      unitPrice: Math.max(0, effectivePrice + optionsDelta),
+      unitPrice: effectivePrice + optionsDelta,
     };
   } else {
     currentCart.push({
@@ -120,8 +125,8 @@ router.post('/tables/:code/cart', validateBody(sharedCartSchema), asyncRoute(asy
       itemId: menuItem.id,
       name: menuItem.name,
       quantity: req.body.quantity,
-      unitPrice: Math.max(0, effectivePrice + optionsDelta),
-      options: req.body.options,
+      unitPrice: effectivePrice + optionsDelta,
+      options: resolvedOptions,
       notes: req.body.notes,
     });
   }
@@ -145,7 +150,7 @@ router.delete('/tables/:code/cart', asyncRoute(async (req, res) => {
   return res.json({ sharedCart: [] });
 }));
 
-router.post('/tables/:code/orders', validateBody(createOrderSchema), asyncRoute(async (req, res) => {
+router.post('/tables/:code/orders', orderLimiter, validateBody(createOrderSchema), asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
 
@@ -169,13 +174,14 @@ router.post('/tables/:code/orders', validateBody(createOrderSchema), asyncRoute(
   const items = requestedItems.map((requested) => {
     const menuItem = menuById.get(requested.itemId)!;
     const { effectivePrice } = effectiveMenuPrice(menuItem, now);
-    const optionsDelta = requested.options.reduce((sum, opt) => sum + Number(opt.priceDelta || 0), 0);
+    const resolvedOptions = resolveMenuOptions(menuItem.options, requested.options);
+    const optionsDelta = resolvedOptions.reduce((sum, opt) => sum + opt.priceDelta, 0);
     return {
       itemId: menuItem.id,
       name: menuItem.name,
       quantity: requested.quantity,
-      unitPrice: Math.max(0, effectivePrice + optionsDelta),
-      options: requested.options,
+      unitPrice: effectivePrice + optionsDelta,
+      options: resolvedOptions,
       notes: requested.notes,
     };
   });
@@ -339,7 +345,13 @@ router.post('/tables/:code/checkout', asyncRoute(async (req, res) => {
     });
   }
 
-  // Signed UPI intent fallback for test/local verification
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(503).json({
+      error: 'Online checkout requires configured payment gateway credentials in production.',
+    });
+  }
+
+  // Signed UPI intent fallback for test/local verification only
   const sessionSecret = process.env.JWT_SECRET || 'local-dev-secret';
   const paymentOrderId = `upi_${randomUUID().slice(0, 12)}`;
   const verificationToken = createHmac('sha256', sessionSecret).update(`${table.id}|${paymentOrderId}`).digest('hex');
@@ -364,6 +376,9 @@ router.post('/tables/:code/checkout/verify', asyncRoute(async (req, res) => {
     const expected = createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
     if (expected !== signature) return res.status(400).json({ error: 'Invalid payment signature.' });
   } else {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'Unverified UPI intent settlement is disabled in production.' });
+    }
     const sessionSecret = process.env.JWT_SECRET || 'local-dev-secret';
     const expected = createHmac('sha256', sessionSecret).update(`${table.id}|${orderId}`).digest('hex');
     if (expected !== verificationToken) return res.status(400).json({ error: 'Invalid UPI verification token.' });
@@ -398,7 +413,7 @@ router.post('/tables/:code/checkout/verify', asyncRoute(async (req, res) => {
   return res.json({ ok: true, settledCount: unpaid.length, total: totalPaid });
 }));
 
-router.post('/tables/:code/reviews', asyncRoute(async (req, res) => {
+router.post('/tables/:code/reviews', reviewLimiter, asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
 
@@ -463,7 +478,7 @@ router.post('/tables/:code/cash-request', asyncRoute(async (req, res) => {
   return res.json({ ok: true, request: call });
 }));
 
-router.post('/tables/:code/call-staff', asyncRoute(async (req, res) => {
+router.post('/tables/:code/call-staff', callStaffLimiter, asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
 

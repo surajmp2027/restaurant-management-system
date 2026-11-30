@@ -33,13 +33,132 @@ const targetTableSchema = z.object({
   targetTableId: z.string().refine(isValidObjectId, { message: 'Valid target table is required.' }),
 });
 
+const DEFAULT_FLOORS = ['Main dining room'];
+
+async function getRestaurantFloors(restaurantId: string, tableFloors: string[] = []): Promise<string[]> {
+  try {
+    const raw = await prisma.$runCommandRaw({
+      find: 'Restaurant',
+      filter: { _id: { $oid: restaurantId } },
+      projection: { 'settings.floorSections': 1 },
+      limit: 1,
+    }) as { cursor?: { firstBatch?: Array<{ settings?: { floorSections?: unknown } }> } };
+    const stored = raw?.cursor?.firstBatch?.[0]?.settings?.floorSections;
+    if (Array.isArray(stored) && stored.length > 0) {
+      const clean = stored.map((f) => String(f).trim()).filter(Boolean);
+      const merged = [...clean];
+      for (const fl of tableFloors) {
+        if (fl && !merged.some((m) => m.toLowerCase() === fl.toLowerCase())) merged.push(fl);
+      }
+      return merged;
+    }
+  } catch {
+    // Fall back to defaults + existing table floors
+  }
+  const merged = [...DEFAULT_FLOORS];
+  for (const fl of tableFloors) {
+    if (fl && !merged.some((m) => m.toLowerCase() === fl.toLowerCase())) merged.push(fl);
+  }
+  return merged;
+}
+
+async function saveRestaurantFloors(restaurantId: string, floors: string[]): Promise<void> {
+  await prisma.$runCommandRaw({
+    update: 'Restaurant',
+    updates: [
+      {
+        q: { _id: { $oid: restaurantId } },
+        u: { $set: { 'settings.floorSections': floors } },
+      },
+    ],
+  });
+}
+
 router.get('/', asyncRoute(async (req, res) => {
   const tables = await prisma.table.findMany({
     where: { restaurantId: req.auth!.restaurantId },
     orderBy: { label: 'asc' },
   });
-  return res.json({ tables: withMongoIds(tables) });
+  const floors = await getRestaurantFloors(
+    req.auth!.restaurantId,
+    tables.map((t) => t.floor),
+  );
+  return res.json({ tables: withMongoIds(tables), floors });
 }));
+
+const floorNameSchema = z.object({ name: z.string().trim().min(1).max(60) });
+const floorRenameSchema = z.object({
+  oldName: z.string().trim().min(1).max(60),
+  newName: z.string().trim().min(1).max(60),
+});
+
+router.post(
+  '/floors',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(floorNameSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { name } = req.body as { name: string };
+    const tables = await prisma.table.findMany({ where: { restaurantId }, select: { floor: true } });
+    const current = await getRestaurantFloors(restaurantId, tables.map((t) => t.floor));
+    if (current.some((f) => f.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: 'This floor / section already exists.' });
+    }
+    const next = [...current, name];
+    await saveRestaurantFloors(restaurantId, next);
+    return res.status(201).json({ floors: next });
+  }),
+);
+
+router.patch(
+  '/floors',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(floorRenameSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { oldName, newName } = req.body as { oldName: string; newName: string };
+    const tables = await prisma.table.findMany({ where: { restaurantId }, select: { floor: true } });
+    const current = await getRestaurantFloors(restaurantId, tables.map((t) => t.floor));
+    const idx = current.findIndex((f) => f.toLowerCase() === oldName.toLowerCase());
+    if (idx === -1) return res.status(404).json({ error: 'Floor / section not found.' });
+    if (current.some((f, i) => i !== idx && f.toLowerCase() === newName.toLowerCase())) {
+      return res.status(409).json({ error: 'A floor / section with that name already exists.' });
+    }
+    const exactOld = current[idx];
+    const next = current.map((f, i) => (i === idx ? newName : f));
+    await saveRestaurantFloors(restaurantId, next);
+    await prisma.table.updateMany({
+      where: { restaurantId, floor: exactOld },
+      data: { floor: newName },
+    });
+    return res.json({ floors: next });
+  }),
+);
+
+router.delete(
+  '/floors',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(floorNameSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { name } = req.body as { name: string };
+    const tables = await prisma.table.findMany({ where: { restaurantId }, select: { floor: true } });
+    const current = await getRestaurantFloors(restaurantId, tables.map((t) => t.floor));
+    const idx = current.findIndex((f) => f.toLowerCase() === name.toLowerCase());
+    if (idx === -1) return res.status(404).json({ error: 'Floor / section not found.' });
+    const exactOld = current[idx];
+    const next = current.filter((_, i) => i !== idx);
+    if (next.length === 0) {
+      return res.status(400).json({ error: 'Keep at least one floor / section.' });
+    }
+    await saveRestaurantFloors(restaurantId, next);
+    await prisma.table.updateMany({
+      where: { restaurantId, floor: exactOld },
+      data: { floor: next[0] },
+    });
+    return res.json({ floors: next });
+  }),
+);
 
 router.post(
   '/',
