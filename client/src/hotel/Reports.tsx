@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, BarChart3, Clock3, FileText, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../api';
+import { PaginationBar, usePagination } from '../components/Pagination';
 
 type Report = {
   from: string;
@@ -42,6 +43,7 @@ export default function Reports() {
   const [report, setReport] = useState<Report | null>(null);
   const [zReport, setZReport] = useState<ZReport | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const auditPagination = usePagination(auditLogs, 10);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -246,7 +248,7 @@ export default function Reports() {
               <h2 className="m-0 text-sm font-bold">Recent audit log</h2>
             </header>
             <div className="divide-y divide-ink/5">
-              {auditLogs.slice(0, 15).map((log) => (
+              {auditPagination.pagedItems.map((log) => (
                 <div key={log._id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
                   <div>
                     <b className="text-moss">{log.action}</b> · <span>{log.details}</span>
@@ -258,6 +260,14 @@ export default function Reports() {
               ))}
               {auditLogs.length === 0 && <p className="p-4 text-xs text-ink/50">No audit events recorded yet.</p>}
             </div>
+            <PaginationBar
+              page={auditPagination.page}
+              totalPages={auditPagination.totalPages}
+              totalItems={auditPagination.totalItems}
+              pageSize={auditPagination.pageSize}
+              onPageChange={auditPagination.setPage}
+              onPageSizeChange={auditPagination.setPageSize}
+            />
           </section>
         </>
       )}

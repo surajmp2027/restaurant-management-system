@@ -8,6 +8,14 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
+import {
+  defaultWebsiteConfig,
+  getRestaurantWebsiteConfig,
+  sanitizeHttpUrl,
+  saveRestaurantWebsiteConfig,
+  WEBSITE_PATTERNS,
+  type WebsitePattern,
+} from '../lib/website-config.js';
 
 const router = Router();
 
@@ -183,13 +191,22 @@ router.get('/hotels', asyncRoute(async (_req, res) => {
     }
   }
 
+  const websiteConfigs = await Promise.all(
+    hotels.map((hotel) => getRestaurantWebsiteConfig(hotel.id, hotel.name)),
+  );
+
   return res.json({
-    hotels: hotels.map((hotel) => ({
+    hotels: hotels.map((hotel, index) => ({
       ...withMongoId(hotel),
       staffCount: staffById.get(hotel.id)?.staff || 0,
       adminCount: staffById.get(hotel.id)?.admins || 0,
       paidTotal: paidById.get(hotel.id) || 0,
       latestInvoice: invoiceById.get(hotel.id) || null,
+      website: {
+        enabled: websiteConfigs[index].enabled,
+        pattern: websiteConfigs[index].pattern,
+        googleLink: websiteConfigs[index].googleLink,
+      },
     })),
   });
 }));
@@ -208,8 +225,18 @@ router.post('/hotels', asyncRoute(async (req, res) => {
     hotelAdminName,
     hotelAdminEmail,
     hotelAdminPassword,
+    liveWebsiteEnabled,
+    websitePattern,
+    googleLink,
   } = req.body;
   const amount = Number(monthlyAmount ?? 0);
+  const cleanGoogleLink = googleLink ? sanitizeHttpUrl(googleLink) : '';
+  if (googleLink && !cleanGoogleLink) {
+    return res.status(400).json({ error: 'Please enter a valid http/https Google Maps or Business link.' });
+  }
+  const chosenPattern: WebsitePattern = WEBSITE_PATTERNS.includes(websitePattern)
+    ? websitePattern
+    : 'fine-dining';
   if (
     !restaurantName ||
     !workspaceSlug ||
@@ -260,11 +287,64 @@ router.post('/hotels', asyncRoute(async (req, res) => {
     return { restaurant: createdRestaurant, admin: createdAdmin };
   });
 
+  await saveRestaurantWebsiteConfig(
+    restaurant.id,
+    defaultWebsiteConfig(restaurant.name, {
+      enabled: Boolean(liveWebsiteEnabled),
+      pattern: chosenPattern,
+      googleLink: cleanGoogleLink,
+      footerAddress: [city, country].filter(Boolean).join(', '),
+      footerPhone: String(phone || '').slice(0, 40),
+      footerEmail: String(contactEmail).toLowerCase().trim().slice(0, 160),
+    }),
+  );
+
   return res.status(201).json({
-    hotel: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, status: restaurant.status, trialEndsAt: restaurant.trialEndsAt },
+    hotel: {
+      id: restaurant.id,
+      name: restaurant.name,
+      slug: restaurant.slug,
+      status: restaurant.status,
+      trialEndsAt: restaurant.trialEndsAt,
+      website: {
+        enabled: Boolean(liveWebsiteEnabled),
+        pattern: chosenPattern,
+        googleLink: cleanGoogleLink,
+      },
+    },
     hotelSuperadmin: { id: admin.id, name: admin.name, email: admin.email },
     invoice: null,
   });
+}));
+
+router.patch('/hotels/:hotelId/website', asyncRoute(async (req, res) => {
+  const hotelId = param(req.params.hotelId);
+  if (!isValidObjectId(hotelId)) return res.status(404).json({ error: 'Hotel not found.' });
+  const hotel = await prisma.restaurant.findUnique({ where: { id: hotelId }, select: { id: true, name: true } });
+  if (!hotel) return res.status(404).json({ error: 'Hotel not found.' });
+
+  const current = await getRestaurantWebsiteConfig(hotel.id, hotel.name);
+  const { enabled, pattern, googleLink } = req.body as {
+    enabled?: boolean;
+    pattern?: WebsitePattern;
+    googleLink?: string;
+  };
+  let nextGoogleLink = current.googleLink;
+  if (googleLink !== undefined) {
+    const clean = googleLink.trim() ? sanitizeHttpUrl(googleLink) : '';
+    if (googleLink.trim() && !clean) {
+      return res.status(400).json({ error: 'Please enter a valid http/https Google link.' });
+    }
+    nextGoogleLink = clean;
+  }
+  const next = {
+    ...current,
+    enabled: enabled !== undefined ? Boolean(enabled) : current.enabled,
+    pattern: pattern && WEBSITE_PATTERNS.includes(pattern) ? pattern : current.pattern,
+    googleLink: nextGoogleLink,
+  };
+  await saveRestaurantWebsiteConfig(hotel.id, next);
+  return res.json({ website: { enabled: next.enabled, pattern: next.pattern, googleLink: next.googleLink } });
 }));
 
 router.get('/hotels/:hotelId', asyncRoute(async (req, res) => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
@@ -10,19 +11,74 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { storePushSubscription } from '../lib/push.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
-import { publicMenuRoom, restaurantRoom } from '../realtime/socket.js';
+import {
+  getRestaurantWebsiteConfig,
+  sanitizeHttpUrl,
+  saveRestaurantWebsiteConfig,
+  WEBSITE_PATTERNS,
+  type WebsitePattern,
+} from '../lib/website-config.js';
+import {
+  defaultPermissionsForRole,
+  getStaffPermissionsMap,
+  sanitizePermissions,
+  saveStaffPermissions,
+} from '../lib/staff-permissions.js';
+import { publicMenuRoom, publicSiteRoom, restaurantRoom } from '../realtime/socket.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 const allowedRoles = ['hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff', 'kitchen'];
 
 router.get('/auth/staff', asyncRoute(async (req, res) => {
-  const staff = await prisma.staff.findMany({
-    where: { restaurantId: req.auth!.restaurantId },
-    select: { id: true, name: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true },
-    orderBy: [{ role: 'asc' }, { name: 'asc' }],
+  const [staff, permMap] = await Promise.all([
+    prisma.staff.findMany({
+      where: { restaurantId: req.auth!.restaurantId },
+      select: { id: true, name: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true },
+      orderBy: [{ role: 'asc' }, { name: 'asc' }],
+    }),
+    getStaffPermissionsMap(req.auth!.restaurantId),
+  ]);
+  return res.json({
+    staff: withMongoIds(staff).map((member) => ({
+      ...member,
+      permissions: permMap.get(member.id) || defaultPermissionsForRole(member.role),
+    })),
   });
-  return res.json({ staff: withMongoIds(staff) });
+}));
+
+router.patch('/auth/staff/:id/permissions', asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Manager or admin access is required to update staff permissions.' });
+  }
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Staff member not found.' });
+  const target = await prisma.staff.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+    select: { id: true, name: true, role: true },
+  });
+  if (!target) return res.status(404).json({ error: 'Staff member not found.' });
+  if (['hotel-superadmin', 'admin'].includes(target.role) && req.auth!.role !== 'hotel-superadmin') {
+    return res.status(403).json({ error: 'Cannot restrict a superadmin account.' });
+  }
+  const website = await getRestaurantWebsiteConfig(req.auth!.restaurantId);
+  const rawPermissions = sanitizePermissions(req.body.permissions);
+  const permissions = website.enabled ? rawPermissions : rawPermissions.filter((p) => p !== 'Website');
+  if (permissions.length === 0) {
+    return res.status(400).json({ error: 'Select at least one workspace module.' });
+  }
+  await saveStaffPermissions(target.id, permissions);
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'staff.permissions.updated',
+    targetType: 'Staff',
+    targetId: target.id,
+    details: `${target.name}: ${permissions.join(', ')}`,
+  });
+  return res.json({ permissions });
 }));
 
 router.post('/auth/staff', asyncRoute(async (req, res) => {
@@ -292,7 +348,10 @@ async function saveMenuImage(req: Request, res: Response, next: NextFunction) {
     const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { imageUrl } });
     const io = req.app.get('io') as SocketServer;
     const payload = withMongoId(updated);
-    io.to(restaurantRoom(req.auth!.restaurantId)).to(publicMenuRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
+    io.to(restaurantRoom(req.auth!.restaurantId))
+      .to(publicMenuRoom(req.auth!.restaurantId))
+      .to(publicSiteRoom(req.auth!.restaurantId))
+      .emit('menu:updated', payload);
     return res.json({ imageUrl });
   } catch (error) {
     return next(error);
@@ -494,5 +553,138 @@ async function reportForRange(restaurantId: string, from: Date, to: Date) {
   const settlements = [...settlementMap.values()].sort((a, b) => a._id.localeCompare(b._id));
   return { from, to, summary, popularItems, settlements, peakHours: hourly };
 }
+
+router.get('/hotel/website', requireHotelManagement, asyncRoute(async (req, res) => {
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { id: true, name: true, slug: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+  const website = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!website.enabled) {
+    return res.status(403).json({ error: 'Live website is not enabled for this workspace.' });
+  }
+  const items = await prisma.menuItem.findMany({
+    where: { restaurantId: restaurant.id },
+    select: { category: true },
+  });
+  const categories = [...new Set(items.map((i) => i.category).filter(Boolean))];
+  return res.json({ slug: restaurant.slug, restaurantName: restaurant.name, website, categories });
+}));
+
+router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Hotel admin access is required to edit website settings.' });
+  }
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { id: true, name: true, slug: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+  const current = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!current.enabled) {
+    return res.status(403).json({ error: 'Live website is not enabled for this workspace.' });
+  }
+  const body = req.body as Record<string, unknown>;
+
+  const nextGoogleLink = body.googleLink !== undefined ? sanitizeHttpUrl(body.googleLink) : current.googleLink;
+  if (body.googleLink && String(body.googleLink).trim() && !nextGoogleLink) {
+    return res.status(400).json({ error: 'Google link must be a valid http/https URL.' });
+  }
+  const nextInstagram = body.instagramUrl !== undefined ? sanitizeHttpUrl(body.instagramUrl) : current.instagramUrl;
+  const nextFacebook = body.facebookUrl !== undefined ? sanitizeHttpUrl(body.facebookUrl) : current.facebookUrl;
+  const nextPattern: WebsitePattern =
+    typeof body.pattern === 'string' && WEBSITE_PATTERNS.includes(body.pattern as WebsitePattern)
+      ? (body.pattern as WebsitePattern)
+      : current.pattern;
+
+  const next = {
+    ...current,
+    pattern: nextPattern,
+    googleLink: nextGoogleLink,
+    heroTitle: body.heroTitle !== undefined ? String(body.heroTitle).trim().slice(0, 120) : current.heroTitle,
+    heroSubtitle: body.heroSubtitle !== undefined ? String(body.heroSubtitle).trim().slice(0, 300) : current.heroSubtitle,
+    aboutTitle: body.aboutTitle !== undefined ? String(body.aboutTitle).trim().slice(0, 120) : current.aboutTitle,
+    aboutText: body.aboutText !== undefined ? String(body.aboutText).trim().slice(0, 2000) : current.aboutText,
+    showMenuSection: body.showMenuSection !== undefined ? Boolean(body.showMenuSection) : current.showMenuSection,
+    featuredCategories: Array.isArray(body.featuredCategories)
+      ? body.featuredCategories.map((c) => String(c).trim()).filter(Boolean)
+      : current.featuredCategories,
+    showGallerySection: body.showGallerySection !== undefined ? Boolean(body.showGallerySection) : current.showGallerySection,
+    showReviewsSection: body.showReviewsSection !== undefined ? Boolean(body.showReviewsSection) : current.showReviewsSection,
+    footerAddress: body.footerAddress !== undefined ? String(body.footerAddress).trim().slice(0, 250) : current.footerAddress,
+    footerPhone: body.footerPhone !== undefined ? String(body.footerPhone).trim().slice(0, 40) : current.footerPhone,
+    footerEmail: body.footerEmail !== undefined ? String(body.footerEmail).trim().slice(0, 160) : current.footerEmail,
+    footerHours: body.footerHours !== undefined ? String(body.footerHours).trim().slice(0, 120) : current.footerHours,
+    footerNote: body.footerNote !== undefined ? String(body.footerNote).trim().slice(0, 240) : current.footerNote,
+    instagramUrl: nextInstagram,
+    facebookUrl: nextFacebook,
+  };
+
+  await saveRestaurantWebsiteConfig(restaurant.id, next);
+  const io = req.app.get('io') as SocketServer;
+  io.to(publicSiteRoom(restaurant.id)).emit('site:updated', next);
+  return res.json({ website: next });
+}));
+
+router.post('/hotel/website/images', requireHotelManagement, upload.single('image'), asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Hotel admin access is required to upload website images.' });
+  }
+  if (!req.file) return res.status(400).json({ error: 'Choose a JPEG, PNG or WebP image under 5 MB.' });
+  const detected = await fileTypeFromBuffer(req.file.buffer);
+  if (!detected || !['image/jpeg', 'image/png', 'image/webp'].includes(detected.mime)) {
+    return res.status(415).json({ error: 'Only JPEG, PNG and WebP images are allowed.' });
+  }
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { id: true, name: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+
+  const current = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!current.enabled) {
+    return res.status(403).json({ error: 'Live website is not enabled for this workspace.' });
+  }
+  const dataUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
+  const target = String(req.body.target || 'gallery');
+  const caption = String(req.body.caption || '').trim().slice(0, 120);
+
+  let next = current;
+  if (target === 'hero') {
+    next = { ...current, heroImageUrl: dataUrl };
+  } else {
+    const newImage = { id: randomUUID(), url: dataUrl, caption };
+    next = { ...current, galleryImages: [...current.galleryImages, newImage].slice(-12) };
+  }
+  await saveRestaurantWebsiteConfig(restaurant.id, next);
+  const io = req.app.get('io') as SocketServer;
+  io.to(publicSiteRoom(restaurant.id)).emit('site:updated', next);
+  return res.status(201).json({ website: next });
+}));
+
+router.delete('/hotel/website/images/:imageId', requireHotelManagement, asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Hotel admin access is required to remove website images.' });
+  }
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { id: true, name: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+  const current = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!current.enabled) {
+    return res.status(403).json({ error: 'Live website is not enabled for this workspace.' });
+  }
+  const imageId = param(req.params.imageId);
+  const next =
+    imageId === 'hero'
+      ? { ...current, heroImageUrl: '' }
+      : { ...current, galleryImages: current.galleryImages.filter((img) => img.id !== imageId) };
+  await saveRestaurantWebsiteConfig(restaurant.id, next);
+  const io = req.app.get('io') as SocketServer;
+  io.to(publicSiteRoom(restaurant.id)).emit('site:updated', next);
+  return res.json({ website: next });
+}));
 
 export default router;

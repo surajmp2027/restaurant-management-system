@@ -8,7 +8,9 @@ import {
   Clock3,
   BarChart3,
   CreditCard,
+  ExternalLink,
   Flame,
+  Globe,
   Grid2X2,
   LayoutDashboard,
   Moon,
@@ -27,6 +29,7 @@ import { io } from "socket.io-client";
 import PlatformApp from "./platform/PlatformApp";
 import TeamManagement from "./hotel/TeamManagement";
 import Reports from "./hotel/Reports";
+import WebsiteManagement from "./hotel/WebsiteManagement";
 import TableQrCodes from "./hotel/TableQrCodes";
 import MenuManagement from "./hotel/MenuManagement";
 import HotelBilling from "./hotel/HotelBilling";
@@ -38,6 +41,8 @@ import FloorManagement, { type FloorTable } from "./hotel/FloorManagement";
 import ProfileSettings from "./account/ProfileSettings";
 import { useLanguage, type MessageKey } from "./i18n";
 import { useTheme } from "./theme";
+import { formatElapsedMinutes } from "./format";
+import { PaginationBar, usePagination } from "./components/Pagination";
 
 type View =
   | "Overview"
@@ -48,17 +53,32 @@ type View =
   | "Inventory"
   | "Billing"
   | "Team"
-  | "Reports";
+  | "Reports"
+  | "Website";
 type OrderStatus = "New" | "Preparing" | "Ready" | "Served";
+type OrderLineItem = {
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  options?: { name: string; priceDelta: number }[];
+  notes?: string;
+};
 type Order = {
   id: string;
   apiId?: string;
   table: string;
   items: string;
+  rawItems?: OrderLineItem[];
+  subtotal?: number;
+  tax?: number;
+  tip?: number;
   amount: number;
   status: OrderStatus;
+  paymentStatus?: string;
+  paymentMethod?: string;
   station?: string;
   minutes: number;
+  createdAt?: string;
 };
 type Table = FloorTable;
 
@@ -72,6 +92,7 @@ const viewRoutes: Record<View, string> = {
   Billing: "/billing",
   Team: "/team",
   Reports: "/reports",
+  Website: "/website",
 };
 
 function viewFromPath(pathname: string): View {
@@ -92,6 +113,7 @@ const navigation: { name: View; icon: typeof LayoutDashboard; key: MessageKey }[
   { name: "Billing", icon: CreditCard, key: "nav.billing" },
   { name: "Team", icon: Users, key: "nav.team" },
   { name: "Reports", icon: BarChart3, key: "nav.reports" },
+  { name: "Website", icon: Globe, key: "nav.overview" },
 ];
 const inr = (value: number) => `₹${value.toLocaleString("en-IN")}`;
 
@@ -106,7 +128,7 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
   };
   const tableValue = payload.tableId as { label?: string } | string | undefined;
   const items = Array.isArray(payload.items)
-    ? (payload.items as { quantity?: number }[])
+    ? (payload.items as OrderLineItem[])
     : [];
   return {
     id: String(
@@ -120,8 +142,15 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
     items: items.length
       ? `${items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)} items`
       : String(payload.itemsSummary || "QR order"),
+    rawItems: items,
+    subtotal: Number(payload.subtotal ?? payload.total ?? 0),
+    tax: Number(payload.tax ?? 0),
+    tip: Number(payload.tip ?? 0),
     amount: Number(payload.total || payload.amount || 0),
     status: statusMap[status] || "New",
+    paymentStatus: String(payload.paymentStatus || ""),
+    paymentMethod: String(payload.paymentMethod || ""),
+    createdAt: payload.createdAt ? String(payload.createdAt) : undefined,
     station: String(payload.station || "hot-line"),
     minutes: payload.createdAt
       ? Math.max(
@@ -217,8 +246,8 @@ export function Workspace() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [supportOpen, setSupportOpen] = useState(false);
   const [authRefresh, setAuthRefresh] = useState(0);
-  const [restaurant, setRestaurant] = useState<{ name: string; slug: string } | null>(null);
-  const [currentUser, setCurrentUser] = useState<{ name: string; role: string } | null>(null);
+  const [restaurant, setRestaurant] = useState<{ name: string; slug: string; websiteEnabled?: boolean } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{ name: string; role: string; permissions?: string[] } | null>(null);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -288,11 +317,18 @@ export function Workspace() {
       return;
     }
     setSessionReady(false);
-    apiFetch<{ user: { name: string; role: string; preferredLanguage?: "en" | "hi" | "kn" }; restaurant?: { name: string; slug: string } }>("/session", { token: activeToken })
+    apiFetch<{ user: { name: string; role: string; preferredLanguage?: "en" | "hi" | "kn"; permissions?: string[] }; restaurant?: { name: string; slug: string; websiteEnabled?: boolean } }>("/session", { token: activeToken })
       .then(({ user, restaurant: venue }) => {
         setLanguage(user.preferredLanguage || "en");
-        setCurrentUser({ name: user.name, role: user.role });
-        if (venue) setRestaurant(venue);
+        setCurrentUser({ name: user.name, role: user.role, permissions: user.permissions });
+        if (venue) {
+          setRestaurant(venue);
+          if ((!venue.websiteEnabled && view === "Website") || (user.permissions && !user.permissions.includes(view))) {
+            setView((user.permissions?.[0] as View) || "Overview");
+          }
+        } else if (user.permissions && !user.permissions.includes(view)) {
+          setView((user.permissions[0] as View) || "Overview");
+        }
         setSessionReady(true);
       })
       .catch(() => {
@@ -422,23 +458,41 @@ export function Workspace() {
           </span>
           <span className="min-w-0 flex-1">
             <b className="block truncate text-sm">{restaurant?.name || "Your Restaurant"}</b>
-            <small className="block truncate text-xs text-ink/50">
-              {restaurant?.slug || "Workspace"}
-            </small>
+            {restaurant?.slug && restaurant?.websiteEnabled ? (
+              <a
+                href={`/site/${restaurant.slug}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 truncate text-xs text-moss hover:underline"
+                title="Open live hotel website"
+              >
+                {restaurant.slug} <ExternalLink size={10} />
+              </a>
+            ) : (
+              <small className="block truncate text-xs text-ink/50">
+                {restaurant?.slug || "Workspace"}
+              </small>
+            )}
           </span>
         </div>
         <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[.15em] text-ink/40">
           Workspace
         </p>
         <nav className="space-y-1">
-          {navigation.map(({ name, icon: Icon, key }) => (
+          {navigation
+            .filter(
+              ({ name }) =>
+                (name !== "Website" || Boolean(restaurant?.websiteEnabled)) &&
+                (!currentUser?.permissions || currentUser.permissions.includes(name)),
+            )
+            .map(({ name, icon: Icon, key }) => (
             <button
               key={name}
               onClick={() => setView(name)}
               className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${view === name ? "bg-ink text-white" : "text-ink/65 hover:bg-paper hover:text-ink"}`}
             >
               <Icon size={18} strokeWidth={1.8} />
-              {name === "Inventory" ? "Inventory" : t(key)}
+              {name === "Inventory" || name === "Website" ? name : t(key)}
               {name === "Kitchen" && activeKitchenCount > 0 && (
                 <span className="ml-auto rounded-full bg-coral px-2 py-0.5 text-[10px] text-white">
                   {activeKitchenCount}
@@ -447,7 +501,11 @@ export function Workspace() {
             </button>
           ))}
         </nav>
-        <div className="mt-auto rounded-xl bg-leaf/60 p-3">
+        <button
+          type="button"
+          onClick={() => setSupportOpen(true)}
+          className="mt-auto w-full rounded-xl bg-leaf/60 p-3 text-left transition hover:bg-leaf"
+        >
           <div className="mb-1 flex items-center gap-2 text-sm font-bold">
             <span className="h-2 w-2 rounded-full bg-moss" />
             Need a hand?
@@ -455,13 +513,10 @@ export function Workspace() {
           <p className="m-0 text-xs leading-5 text-ink/60">
             Workspace tools, QR links & support.
           </p>
-          <button
-            className="mt-2 text-xs font-bold text-moss"
-            onClick={() => setSupportOpen(true)}
-          >
+          <span className="mt-2 inline-block text-xs font-bold text-moss">
             Workspace help →
-          </button>
-        </div>
+          </span>
+        </button>
         <button
           onClick={() => setProfileOpen(true)}
           className="mt-4 flex items-center gap-3 border-t border-ink/10 pt-4 text-left"
@@ -542,8 +597,9 @@ export function Workspace() {
           {view === "Menu" && <MenuManager />}
           {view === "Inventory" && <InventoryManagement />}
           {view === "Billing" && <Billing />}
-          {view === "Team" && <TeamManagement />}
+          {view === "Team" && <TeamManagement websiteEnabled={Boolean(restaurant?.websiteEnabled)} />}
           {view === "Reports" && <Reports />}
+          {view === "Website" && restaurant?.websiteEnabled && <WebsiteManagement notify={notify} />}
         </div>
       </main>
       {notice && (
@@ -644,31 +700,91 @@ export function Workspace() {
       )}
       {supportOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4">
-          <section className="w-full max-w-sm rounded-xl bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <b className="text-sm">Workspace help</b>
-              <button onClick={() => setSupportOpen(false)} aria-label="Close"><X size={16} /></button>
+          <section className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">WORKSPACE GUIDE</p>
+                <b className="font-display text-xl font-extrabold">Need a hand?</b>
+              </div>
+              <button onClick={() => setSupportOpen(false)} aria-label="Close"><X size={18} /></button>
             </div>
-            <p className="mt-3 text-xs leading-5 text-ink/65">
-              Signed in to <b>{restaurant?.name || "your restaurant"}</b> ({restaurant?.slug}). Use <b>Table QR codes</b> to share guest ordering links or manage team access in <b>Team</b>.
-            </p>
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => { setSupportOpen(false); setShowQrs(true); }} className="flex-1 rounded-lg bg-ink py-2.5 text-xs font-bold text-white">Open Table QRs</button>
-              <button onClick={() => setSupportOpen(false)} className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold">Close</button>
+            <div className="mt-3 rounded-xl bg-paper p-3 text-xs leading-5 text-ink/75">
+              Signed in to <b>{restaurant?.name || "your restaurant"}</b> (<code>{restaurant?.slug || "workspace"}</code>) as <b>{currentUser?.role?.replace(/-/g, " ") || "staff"}</b>.
+              {restaurant?.websiteEnabled && restaurant?.slug && (
+                <>
+                  {" "}Live website:{" "}
+                  <a href={`/site/${restaurant.slug}`} target="_blank" rel="noreferrer" className="font-bold text-moss underline">
+                    /site/{restaurant.slug}
+                  </a>
+                </>
+              )}
+            </div>
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => { setSupportOpen(false); setView("Floor"); }}
+                className="rounded-xl border border-ink/10 p-3 text-left transition hover:border-moss hover:bg-leaf/30"
+              >
+                <b className="block text-xs">1. Tables &amp; QR codes →</b>
+                <p className="mb-0 mt-1 text-[11px] leading-4 text-ink/60">
+                  Manage floor sections, 2D/3D table layout, and print guest QR ordering links from <b>Floor</b>.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSupportOpen(false); setView("Menu"); }}
+                className="rounded-xl border border-ink/10 p-3 text-left transition hover:border-moss hover:bg-leaf/30"
+              >
+                <b className="block text-xs">2. Menu &amp; Pass stations →</b>
+                <p className="mb-0 mt-1 text-[11px] leading-4 text-ink/60">
+                  Add dishes, categories, spice/topping customizations, and route tickets to kitchen stations.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSupportOpen(false); setView("Orders"); }}
+                className="rounded-xl border border-ink/10 p-3 text-left transition hover:border-moss hover:bg-leaf/30"
+              >
+                <b className="block text-xs">3. Live Orders &amp; Billing →</b>
+                <p className="mb-0 mt-1 text-[11px] leading-4 text-ink/60">
+                  Click any order in <b>Orders</b> for full line-item details, and settle open table checks in <b>Billing</b>.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSupportOpen(false); setView("Team"); }}
+                className="rounded-xl border border-ink/10 p-3 text-left transition hover:border-moss hover:bg-leaf/30"
+              >
+                <b className="block text-xs">4. Team access &amp; Search →</b>
+                <p className="mb-0 mt-1 text-[11px] leading-4 text-ink/60">
+                  Click any teammate in <b>Team</b> to customize which sections they can view. Press <code>Ctrl+K</code> anytime to search.
+                </p>
+              </button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button onClick={() => { setSupportOpen(false); setShowQrs(true); }} className="flex-1 rounded-lg bg-ink px-3 py-2.5 text-xs font-bold text-white">Open Table QRs</button>
+              <button onClick={() => { setSupportOpen(false); setView("Team"); }} className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold">Team access</button>
+              <button onClick={() => setSupportOpen(false)} className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold">Close</button>
             </div>
           </section>
         </div>
       )}
       <nav aria-label="Hotel navigation" className="fixed inset-x-0 bottom-0 z-30 overflow-x-auto border-t border-ink/10 bg-white px-1 pb-[env(safe-area-inset-bottom)] pt-1 lg:hidden">
         <div className="flex min-w-max">
-          {navigation.map(({ name, icon: Icon, key }) => (
+          {navigation
+            .filter(
+              ({ name }) =>
+                (name !== "Website" || Boolean(restaurant?.websiteEnabled)) &&
+                (!currentUser?.permissions || currentUser.permissions.includes(name)),
+            )
+            .map(({ name, icon: Icon, key }) => (
             <button
               key={name}
               onClick={() => setView(name)}
               className={`flex min-w-[68px] flex-col items-center gap-1 px-2 py-2 text-[10px] font-semibold ${view === name ? "text-moss" : "text-ink/50"}`}
             >
               <Icon size={18} />
-              {name === "Inventory" ? "Inventory" : t(key)}
+              {name === "Inventory" || name === "Website" ? name : t(key)}
             </button>
           ))}
         </div>
@@ -732,6 +848,11 @@ function PageHeader({
       "BUSINESS PERFORMANCE",
       "Sales reports",
       "Review settlements, tips and item performance.",
+    ],
+    Website: [
+      "PUBLIC PRESENCE",
+      "Hotel website",
+      "Manage your live website pattern, hero images, menu sections, gallery and footer.",
     ],
   };
   const [eyebrow, title, description] = copy[view];
@@ -800,17 +921,76 @@ function Kitchen({
   const [stationFilter, setStationFilter] = useState("all");
   const [muted, setMuted] = useState(false);
   const [menuItems, setMenuItems] = useState<{ _id: string; name: string; station: string; isAvailable: boolean }[]>([]);
+  const [stationsList, setStationsList] = useState<string[]>(["hot-line", "grill", "bar", "dessert"]);
+  const [stationMgrOpen, setStationMgrOpen] = useState(false);
+  const [newStationName, setNewStationName] = useState("");
+  const [renamingStation, setRenamingStation] = useState<{ oldName: string; newName: string } | null>(null);
+  const [stationError, setStationError] = useState("");
+  const token = localStorage.getItem("websone-token") || "";
+  const canManageStations = (() => {
+    try {
+      const role = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).role;
+      return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
+    } catch { return false; }
+  })();
+
+  const loadKitchenMenu = () => {
+    if (!token) return;
+    apiFetch<{ items: { _id: string; name: string; station: string; isAvailable: boolean }[]; stations?: string[] }>("/menu", { token })
+      .then((res) => {
+        setMenuItems(res.items);
+        if (res.stations && res.stations.length > 0) setStationsList(res.stations);
+      })
+      .catch(() => undefined);
+  };
 
   useEffect(() => {
-    const token = localStorage.getItem("websone-token") || "";
-    if (!token) return;
-    apiFetch<{ items: { _id: string; name: string; station: string; isAvailable: boolean }[] }>("/menu", { token })
-      .then((res) => setMenuItems(res.items))
-      .catch(() => undefined);
+    loadKitchenMenu();
   }, []);
 
+  const addStation = async () => {
+    const name = newStationName.trim().toLowerCase();
+    if (!name) return setStationError("Enter a station name.");
+    try {
+      const res = await apiFetch<{ stations: string[] }>("/menu/stations", { method: "POST", token, body: { name } });
+      setStationsList(res.stations);
+      setNewStationName("");
+      setStationError("");
+      notify(`Station "${name}" added`);
+    } catch (err) { setStationError(err instanceof Error ? err.message : "Could not add station."); }
+  };
+
+  const saveRenameStation = async () => {
+    if (!renamingStation) return;
+    const newName = renamingStation.newName.trim().toLowerCase();
+    if (!newName) return setStationError("Station name cannot be empty.");
+    try {
+      const res = await apiFetch<{ stations: string[] }>("/menu/stations", {
+        method: "PATCH",
+        token,
+        body: { oldName: renamingStation.oldName, newName },
+      });
+      setStationsList(res.stations);
+      if (stationFilter === renamingStation.oldName) setStationFilter(newName);
+      setRenamingStation(null);
+      setStationError("");
+      notify(`Station renamed to "${newName}"`);
+      loadKitchenMenu();
+    } catch (err) { setStationError(err instanceof Error ? err.message : "Could not rename station."); }
+  };
+
+  const deleteStation = async (name: string) => {
+    try {
+      const res = await apiFetch<{ stations: string[] }>("/menu/stations", { method: "DELETE", token, body: { name } });
+      setStationsList(res.stations);
+      if (stationFilter === name) setStationFilter("all");
+      setStationError("");
+      notify(`Station "${name}" removed`);
+      loadKitchenMenu();
+    } catch (err) { setStationError(err instanceof Error ? err.message : "Could not delete station."); }
+  };
+
   const toggle86 = async (item: { _id: string; name: string; isAvailable: boolean }) => {
-    const token = localStorage.getItem("websone-token") || "";
     try {
       const res = await apiFetch<{ item: { _id: string; name: string; station: string; isAvailable: boolean } }>(
         `/menu/${item._id}`,
@@ -823,11 +1003,12 @@ function Kitchen({
     }
   };
 
-  const stations = ["all", "hot-line", "grill", "bar", "dessert"];
+  const stations = ["all", ...stationsList];
   const activeOrders = orders.filter((o) => o.status !== "Served");
   const visibleOrders = stationFilter === "all"
     ? activeOrders
     : activeOrders.filter((o) => (o.station || "hot-line").toLowerCase() === stationFilter || o.station === "multiple");
+  const kitchenPagination = usePagination(visibleOrders, 10);
 
   return (
     <div className="space-y-5">
@@ -843,19 +1024,29 @@ function Kitchen({
             </button>
           ))}
         </div>
-        <button
-          onClick={() => {
-            setMuted((m) => !m);
-            if (muted) playOrderChime();
-          }}
-          className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold"
-        >
-          {muted ? "Sound: Muted" : "Sound: On"}
-        </button>
+        <div className="flex items-center gap-2">
+          {canManageStations && (
+            <button
+              onClick={() => { setStationError(""); setRenamingStation(null); setStationMgrOpen(true); }}
+              className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
+            >
+              Manage stations
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setMuted((m) => !m);
+              if (muted) playOrderChime();
+            }}
+            className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold"
+          >
+            {muted ? "Sound: Muted" : "Sound: On"}
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {visibleOrders.map((order) => {
+        {kitchenPagination.pagedItems.map((order) => {
           const agingColor =
             order.minutes >= 20
               ? "border-coral bg-orange-50/40"
@@ -874,7 +1065,7 @@ function Kitchen({
                 <span>{order.id} · {order.station || "hot-line"}</span>
                 <span className={`flex items-center gap-1 ${timerBadge}`}>
                   <Clock3 size={12} />
-                  {order.minutes} min
+                  {formatElapsedMinutes(order.minutes)}
                 </span>
               </div>
               <div className="my-2 flex justify-between">
@@ -902,6 +1093,16 @@ function Kitchen({
           </div>
         )}
       </div>
+      <div className="overflow-hidden rounded-xl bg-white shadow-panel">
+        <PaginationBar
+          page={kitchenPagination.page}
+          totalPages={kitchenPagination.totalPages}
+          totalItems={kitchenPagination.totalItems}
+          pageSize={kitchenPagination.pageSize}
+          onPageChange={kitchenPagination.setPage}
+          onPageSizeChange={kitchenPagination.setPageSize}
+        />
+      </div>
 
       {menuItems.length > 0 && (
         <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel">
@@ -919,6 +1120,64 @@ function Kitchen({
           </div>
         </section>
       )}
+      {stationMgrOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-4 flex items-start justify-between">
+              <div>
+                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">KITCHEN DISPLAY</p>
+                <h2 className="m-0 font-display text-xl font-extrabold">Manage Pass &amp; Stations</h2>
+              </div>
+              <button onClick={() => setStationMgrOpen(false)} aria-label="Close"><X size={18} /></button>
+            </header>
+            <div className="flex gap-2">
+              <input
+                value={newStationName}
+                onChange={(e) => setNewStationName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void addStation(); }}
+                placeholder="New station (e.g. tandoor, cold-bar)"
+                className="flex-1 rounded-lg border border-ink/15 px-3 py-2 text-xs"
+              />
+              <button onClick={() => void addStation()} className="rounded-lg bg-ink px-3.5 py-2 text-xs font-bold text-white">Add</button>
+            </div>
+            {stationError && <p role="alert" className="mt-2 rounded-lg bg-orange-50 p-2.5 text-xs text-coral">{stationError}</p>}
+            <div className="mt-4 max-h-60 space-y-2 overflow-y-auto">
+              {stationsList.map((st) => (
+                <div key={st} className="flex items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2">
+                  {renamingStation?.oldName === st ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        value={renamingStation.newName}
+                        onChange={(e) => setRenamingStation({ ...renamingStation, newName: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === "Enter") void saveRenameStation(); }}
+                        className="flex-1 rounded-md border border-ink/20 px-2 py-1 text-xs"
+                        autoFocus
+                      />
+                      <button onClick={() => void saveRenameStation()} className="rounded-md bg-moss px-2.5 py-1 text-[10px] font-bold text-white">Save</button>
+                      <button onClick={() => setRenamingStation(null)} className="rounded-md border border-ink/15 px-2 py-1 text-[10px] font-bold">Cancel</button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xs font-semibold capitalize">{st}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button onClick={() => setRenamingStation({ oldName: st, newName: st })} className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold hover:bg-paper">Rename</button>
+                        <button
+                          onClick={() => void deleteStation(st)}
+                          disabled={stationsList.length <= 1}
+                          className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold text-coral hover:bg-orange-50 disabled:opacity-30"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="mb-0 mt-3 text-[10px] text-ink/50">Renaming or removing a station automatically updates menu items assigned to it.</p>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -933,9 +1192,12 @@ function OrderList({
   onRefresh?: () => void;
 }) {
   const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
   const visible = orders.filter((o) =>
     filter === "active" ? o.status !== "Served" : filter === "completed" ? o.status === "Served" : true,
   );
+  const orderPagination = usePagination(visible, 10);
   return (
     <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/5 p-4">
@@ -988,8 +1250,12 @@ function OrderList({
             </tr>
           </thead>
           <tbody className="divide-y divide-ink/5">
-            {visible.map((order) => (
-              <tr key={order.id}>
+            {orderPagination.pagedItems.map((order) => (
+              <tr
+                key={order.id}
+                onClick={() => setSelectedOrderId(order.id)}
+                className="cursor-pointer transition hover:bg-paper/70"
+              >
                 <td className="px-4 py-4 font-bold">{order.id}</td>
                 <td className="px-4 py-4 font-semibold">
                   {order.table}
@@ -1004,11 +1270,15 @@ function OrderList({
                     {order.status}
                   </span>
                 </td>
-                <td className="px-4 py-4 text-ink/55">{order.minutes} min</td>
+                <td className="px-4 py-4 text-ink/55">{formatElapsedMinutes(order.minutes)}</td>
                 <td className="px-4 py-4">
                   <button
-                    onClick={() => progress(order.id)}
-                    aria-label={`Advance ${order.id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedOrderId(order.id);
+                    }}
+                    aria-label={`View ${order.id} details`}
+                    className="rounded-md p-1 hover:bg-paper"
                   >
                     <ChevronRight size={16} />
                   </button>
@@ -1018,6 +1288,97 @@ function OrderList({
           </tbody>
         </table>
       </div>
+      <PaginationBar
+        page={orderPagination.page}
+        totalPages={orderPagination.totalPages}
+        totalItems={orderPagination.totalItems}
+        pageSize={orderPagination.pageSize}
+        onPageChange={orderPagination.setPage}
+        onPageSizeChange={orderPagination.setPageSize}
+      />
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+            <header className="flex items-start justify-between gap-3 border-b border-ink/10 pb-3">
+              <div>
+                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">ORDER DETAILS</p>
+                <h2 className="m-0 font-display text-xl font-extrabold">{selectedOrder.id}</h2>
+                <p className="mb-0 mt-0.5 text-xs text-ink/55">
+                  {selectedOrder.table} · {selectedOrder.station || "hot-line"} · {formatElapsedMinutes(selectedOrder.minutes)} ago
+                </p>
+              </div>
+              <button onClick={() => setSelectedOrderId(null)} aria-label="Close"><X size={18} /></button>
+            </header>
+
+            <div className="my-4 space-y-2.5">
+              {selectedOrder.rawItems && selectedOrder.rawItems.length > 0 ? (
+                selectedOrder.rawItems.map((item, idx) => (
+                  <div key={idx} className="rounded-lg bg-paper p-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <b>{item.quantity}× {item.name}</b>
+                      <b>{inr(item.quantity * Number(item.unitPrice || 0))}</b>
+                    </div>
+                    {item.options && item.options.length > 0 && (
+                      <p className="mb-0 mt-1 text-[10px] text-ink/60">
+                        {item.options.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${inr(o.priceDelta)})` : ""}`).join(", ")}
+                      </p>
+                    )}
+                    {item.notes && (
+                      <p className="mb-0 mt-1 text-[10px] italic text-ink/55">Note: {item.notes}</p>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="rounded-lg bg-paper p-3 text-xs text-ink/65">{selectedOrder.items}</p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 border-t border-ink/10 pt-3 text-xs">
+              {selectedOrder.subtotal !== undefined && (
+                <div className="flex justify-between text-ink/60"><span>Subtotal</span><span>{inr(selectedOrder.subtotal)}</span></div>
+              )}
+              {Boolean(selectedOrder.tax) && (
+                <div className="flex justify-between text-ink/60"><span>Tax</span><span>{inr(selectedOrder.tax || 0)}</span></div>
+              )}
+              {Boolean(selectedOrder.tip) && (
+                <div className="flex justify-between text-ink/60"><span>Tip</span><span>{inr(selectedOrder.tip || 0)}</span></div>
+              )}
+              <div className="flex justify-between pt-1 text-sm font-extrabold">
+                <span>Total</span>
+                <span>{inr(selectedOrder.amount)}</span>
+              </div>
+              {selectedOrder.paymentStatus && (
+                <p className="mb-0 pt-1 text-[10px] text-ink/55">
+                  Payment: <b className="uppercase">{selectedOrder.paymentStatus}</b>
+                  {selectedOrder.paymentMethod ? ` (${selectedOrder.paymentMethod})` : ""}
+                </p>
+              )}
+            </div>
+
+            <footer className="mt-5 flex gap-2">
+              {selectedOrder.status !== "Served" && (
+                <button
+                  onClick={() => progress(selectedOrder.id)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+                >
+                  <Check size={14} />
+                  {selectedOrder.status === "Ready"
+                    ? "Mark served"
+                    : selectedOrder.status === "Preparing"
+                      ? "Mark ready"
+                      : "Start preparing"}
+                </button>
+              )}
+              <button
+                onClick={() => setSelectedOrderId(null)}
+                className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold"
+              >
+                Close
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
     </section>
   );
 }

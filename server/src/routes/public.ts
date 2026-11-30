@@ -9,7 +9,8 @@ import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
-import { restaurantRoom, tableRoom } from '../realtime/socket.js';
+import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
+import { publicSiteRoom, restaurantRoom, tableRoom } from '../realtime/socket.js';
 
 const router = Router();
 const publicTable = (code: string | string[] | undefined) => prisma.table.findUnique({ where: { publicCode: param(code) } });
@@ -437,8 +438,52 @@ router.post('/tables/:code/reviews', reviewLimiter, asyncRoute(async (req, res) 
     rating,
     createdAt: review.createdAt,
   });
+  io.to(publicSiteRoom(table.restaurantId)).emit('review:created', {
+    id: review.id,
+    rating,
+    comment: review.comment,
+    createdAt: review.createdAt,
+  });
 
   return res.status(201).json({ ok: true });
+}));
+
+router.get('/site/:slug', asyncRoute(async (req, res) => {
+  const slug = param(req.params.slug).toLowerCase().trim();
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { slug },
+    select: { id: true, name: true, slug: true, city: true, country: true, status: true },
+  });
+  if (!restaurant || restaurant.status === 'suspended') {
+    return res.status(404).json({ error: 'This restaurant website is not available.' });
+  }
+  const website = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!website.enabled) {
+    return res.status(404).json({ error: 'Live website is not enabled for this hotel.' });
+  }
+  const [menuItems, reviews] = await Promise.all([
+    prisma.menuItem.findMany({
+      where: { restaurantId: restaurant.id, isAvailable: true },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    }),
+    prisma.review.findMany({
+      where: { restaurantId: restaurant.id },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+      select: { id: true, rating: true, comment: true, createdAt: true },
+    }),
+  ]);
+  const now = new Date();
+  const menu = menuItems.map((item) => {
+    const pricing = effectiveMenuPrice(item, now);
+    return { ...withMongoId(item), ...pricing };
+  });
+  return res.json({
+    restaurant: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, city: restaurant.city, country: restaurant.country },
+    website,
+    menu,
+    reviews,
+  });
 }));
 
 router.post('/tables/:code/cash-request', asyncRoute(async (req, res) => {

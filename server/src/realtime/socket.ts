@@ -6,6 +6,7 @@ import { isValidObjectId } from '../lib/serializers.js';
 export const restaurantRoom = (restaurantId: string) => `restaurant:${restaurantId}`;
 export const tableRoom = (tableId: string) => `table:${tableId}`;
 export const publicMenuRoom = (restaurantId: string) => `menu:${restaurantId}`;
+export const publicSiteRoom = (restaurantId: string) => `site:${restaurantId}`;
 
 export function configureSocketIO(io: SocketServer) {
   io.use(async (socket, next) => {
@@ -38,6 +39,14 @@ export function configureSocketIO(io: SocketServer) {
         if (!table) return next(new Error('Invalid table QR code'));
         socket.data.restaurantId = table.restaurantId;
         socket.data.tableId = table.id;
+      } else if (socket.handshake.auth?.siteSlug) {
+        const restaurant = await prisma.restaurant.findUnique({
+          where: { slug: String(socket.handshake.auth.siteSlug).toLowerCase().trim() },
+          select: { id: true, slug: true },
+        });
+        if (!restaurant) return next(new Error('Restaurant not found'));
+        socket.data.restaurantId = restaurant.id;
+        socket.data.siteSlug = restaurant.slug;
       } else {
         return next(new Error('Unauthorized'));
       }
@@ -52,6 +61,8 @@ export function configureSocketIO(io: SocketServer) {
     else if (socket.data.tableId) {
       socket.join(tableRoom(socket.data.tableId));
       socket.join(publicMenuRoom(socket.data.restaurantId));
+    } else if (socket.data.siteSlug) {
+      socket.join(publicSiteRoom(socket.data.restaurantId));
     }
   });
 }

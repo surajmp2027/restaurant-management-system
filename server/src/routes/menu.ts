@@ -92,17 +92,119 @@ async function saveRestaurantCategories(restaurantId: string, categories: string
   });
 }
 
+const DEFAULT_STATIONS = ['hot-line', 'grill', 'bar', 'dessert'];
+
+async function getRestaurantStations(restaurantId: string, itemStations: string[] = []): Promise<string[]> {
+  try {
+    const raw = await prisma.$runCommandRaw({
+      find: 'Restaurant',
+      filter: { _id: { $oid: restaurantId } },
+      projection: { 'settings.kitchenStations': 1 },
+      limit: 1,
+    }) as { cursor?: { firstBatch?: Array<{ settings?: { kitchenStations?: unknown } }> } };
+    const stored = raw?.cursor?.firstBatch?.[0]?.settings?.kitchenStations;
+    if (Array.isArray(stored) && stored.length > 0) {
+      const clean = stored.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+      const merged = [...clean];
+      for (const st of itemStations) {
+        const lower = st.trim().toLowerCase();
+        if (lower && !merged.includes(lower)) merged.push(lower);
+      }
+      return merged;
+    }
+  } catch {
+    // Fall back to defaults
+  }
+  const merged = [...DEFAULT_STATIONS];
+  for (const st of itemStations) {
+    const lower = st.trim().toLowerCase();
+    if (lower && !merged.includes(lower)) merged.push(lower);
+  }
+  return merged;
+}
+
+async function saveRestaurantStations(restaurantId: string, stations: string[]): Promise<void> {
+  await prisma.$runCommandRaw({
+    update: 'Restaurant',
+    updates: [
+      {
+        q: { _id: { $oid: restaurantId } },
+        u: { $set: { 'settings.kitchenStations': stations } },
+      },
+    ],
+  });
+}
+
 router.get('/', asyncRoute(async (req, res) => {
   const items = await prisma.menuItem.findMany({
     where: { restaurantId: req.auth!.restaurantId },
     orderBy: [{ category: 'asc' }, { name: 'asc' }],
   });
-  const categories = await getRestaurantCategories(
-    req.auth!.restaurantId,
-    items.map((i) => i.category),
-  );
-  return res.json({ items: withMongoIds(items), categories });
+  const [categories, stations] = await Promise.all([
+    getRestaurantCategories(req.auth!.restaurantId, items.map((i) => i.category)),
+    getRestaurantStations(req.auth!.restaurantId, items.map((i) => i.station)),
+  ]);
+  return res.json({ items: withMongoIds(items), categories, stations });
 }));
+
+const stationCreateSchema = z.object({ name: z.string().trim().min(1).max(40) });
+const stationRenameSchema = z.object({ oldName: z.string().trim().min(1).max(40), newName: z.string().trim().min(1).max(40) });
+
+router.post(
+  '/stations',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(stationCreateSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const name = String(req.body.name).trim().toLowerCase();
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { station: true } });
+    const current = await getRestaurantStations(restaurantId, items.map((i) => i.station));
+    if (current.includes(name)) return res.status(409).json({ error: 'This station already exists.' });
+    const next = [...current, name];
+    await saveRestaurantStations(restaurantId, next);
+    return res.status(201).json({ stations: next });
+  }),
+);
+
+router.patch(
+  '/stations',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(stationRenameSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const oldName = String(req.body.oldName).trim().toLowerCase();
+    const newName = String(req.body.newName).trim().toLowerCase();
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { station: true } });
+    const current = await getRestaurantStations(restaurantId, items.map((i) => i.station));
+    const idx = current.indexOf(oldName);
+    if (idx === -1) return res.status(404).json({ error: 'Station not found.' });
+    if (current.some((s, i) => i !== idx && s === newName)) {
+      return res.status(409).json({ error: 'A station with that name already exists.' });
+    }
+    const next = current.map((s, i) => (i === idx ? newName : s));
+    await saveRestaurantStations(restaurantId, next);
+    await prisma.menuItem.updateMany({ where: { restaurantId, station: oldName }, data: { station: newName } });
+    return res.json({ stations: next });
+  }),
+);
+
+router.delete(
+  '/stations',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  validateBody(stationCreateSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const name = String(req.body.name).trim().toLowerCase();
+    const items = await prisma.menuItem.findMany({ where: { restaurantId }, select: { station: true } });
+    const current = await getRestaurantStations(restaurantId, items.map((i) => i.station));
+    if (!current.includes(name)) return res.status(404).json({ error: 'Station not found.' });
+    const next = current.filter((s) => s !== name);
+    if (next.length === 0) return res.status(400).json({ error: 'Keep at least one kitchen station.' });
+    await saveRestaurantStations(restaurantId, next);
+    await prisma.menuItem.updateMany({ where: { restaurantId, station: name }, data: { station: next[0] } });
+    return res.json({ stations: next });
+  }),
+);
 
 const categoryCreateSchema = z.object({
   name: z.string().trim().min(1).max(60),

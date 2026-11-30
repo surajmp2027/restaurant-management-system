@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, Check, Plus, Users, X } from 'lucide-react';
 import { apiFetch } from '../api';
+import { PaginationBar, usePagination } from '../components/Pagination';
 
 type WaitlistEntry = {
   _id: string;
@@ -16,6 +17,7 @@ const token = () => localStorage.getItem('websone-token') || '';
 
 export default function WaitlistPanel({ notify }: { notify: (msg: string) => void }) {
   const [entries, setEntries] = useState<WaitlistEntry[]>([]);
+  const waitlistPagination = usePagination(entries, 10);
   const [guestName, setGuestName] = useState('');
   const [phone, setPhone] = useState('');
   const [partySize, setPartySize] = useState('2');
@@ -84,7 +86,7 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
       </div>
 
       <div className="divide-y divide-ink/5">
-        {entries.map((entry) => (
+        {waitlistPagination.pagedItems.map((entry) => (
           <div key={entry._id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
             <div>
               <b>{entry.guestName}</b> · <span className="text-ink/55">{entry.partySize} guests</span>
@@ -106,6 +108,14 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
         ))}
         {entries.length === 0 && <p className="py-3 text-center text-xs text-ink/45">No walk-in parties waiting.</p>}
       </div>
+      <PaginationBar
+        page={waitlistPagination.page}
+        totalPages={waitlistPagination.totalPages}
+        totalItems={waitlistPagination.totalItems}
+        pageSize={waitlistPagination.pageSize}
+        onPageChange={waitlistPagination.setPage}
+        onPageSizeChange={waitlistPagination.setPageSize}
+      />
     </section>
   );
 }

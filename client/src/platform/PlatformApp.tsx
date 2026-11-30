@@ -6,6 +6,8 @@ import {
   Check,
   ChevronRight,
   CircleDollarSign,
+  ExternalLink,
+  Globe,
   LogOut,
   Moon,
   Plus,
@@ -20,6 +22,7 @@ import { useLanguage } from "../i18n";
 import ProfileSettings from "../account/ProfileSettings";
 import PasswordInput from "../components/PasswordInput";
 import { useTheme } from "../theme";
+import { WebsitePatternPicker, type WebsitePattern } from "../websitePatterns";
 
 type Hotel = {
   _id: string;
@@ -36,6 +39,7 @@ type Hotel = {
   adminCount: number;
   paidTotal: number;
   latestInvoice?: Invoice | null;
+  website?: { enabled: boolean; pattern: WebsitePattern; googleLink: string };
 };
 type Invoice = {
   _id: string;
@@ -413,6 +417,17 @@ export default function PlatformApp() {
                               .join(", ") || "Location not set"}
                           </small>
                         </button>
+                        {hotel.website?.enabled && (
+                          <a
+                            href={`/site/${hotel.slug}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#e6efe9] px-2 py-0.5 text-[9px] font-bold text-[#285d50] hover:underline"
+                          >
+                            <Globe size={10} /> /site/{hotel.slug} <ExternalLink size={9} />
+                          </a>
+                        )}
                       </td>
                       <td className="px-4 py-3.5">
                         <b>{hotel.plan || "Starter"}</b>
@@ -656,6 +671,9 @@ function OnboardHotel({
     hotelAdminEmail: "",
     hotelAdminPassword: "",
   });
+  const [liveWebsiteEnabled, setLiveWebsiteEnabled] = useState(true);
+  const [websitePattern, setWebsitePattern] = useState<WebsitePattern>("fine-dining");
+  const [googleLink, setGoogleLink] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (key: keyof typeof form, value: string) =>
@@ -667,7 +685,13 @@ function OnboardHotel({
       await apiFetch("/platform/hotels", {
         method: "POST",
         token,
-        body: { ...form, monthlyAmount: Number(form.monthlyAmount) },
+        body: {
+          ...form,
+          monthlyAmount: Number(form.monthlyAmount),
+          liveWebsiteEnabled,
+          websitePattern,
+          googleLink,
+        },
       });
       onCreated();
     } catch (requestError) {
@@ -742,6 +766,45 @@ function OnboardHotel({
               className="mt-1.5 w-full rounded-lg border border-[#18332f]/15 px-3 py-2.5 pr-10 text-xs font-normal"
             />
           </label>
+          <div className="rounded-xl border border-[#18332f]/10 bg-[#f3f6f2]/60 p-4 sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="m-0 flex items-center gap-1.5 text-xs font-bold">
+                  <Globe size={14} className="text-[#285d50]" /> Live public hotel website
+                </p>
+                <p className="m-0 mt-0.5 text-[10px] text-[#18332f]/55">
+                  Automatically creates a live landing page at{" "}
+                  <code>/site/{form.workspaceSlug || "hotel-slug"}</code> managed by the hotel superadmin.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={liveWebsiteEnabled}
+                  onChange={(e) => setLiveWebsiteEnabled(e.target.checked)}
+                />
+                Enable live website
+              </label>
+            </div>
+            {liveWebsiteEnabled && (
+              <div className="mt-3 space-y-3 border-t border-[#18332f]/10 pt-3">
+                <label className="block text-[10px] font-bold">
+                  Google Maps / Google Business link (optional)
+                  <input
+                    type="url"
+                    value={googleLink}
+                    onChange={(e) => setGoogleLink(e.target.value)}
+                    placeholder="https://maps.google.com/?cid=..."
+                    className="mt-1.5 w-full rounded-lg border border-[#18332f]/15 bg-white px-3 py-2.5 text-xs font-normal"
+                  />
+                </label>
+                <div>
+                  <p className="mb-2 text-[10px] font-bold">Choose website design pattern</p>
+                  <WebsitePatternPicker value={websitePattern} onChange={setWebsitePattern} />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         {error && (
           <p
