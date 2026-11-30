@@ -7,6 +7,7 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
+import { getStaffAssignmentsMap, saveStaffAssignments } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom } from '../realtime/socket.js';
 
@@ -157,6 +158,56 @@ router.delete(
       data: { floor: next[0] },
     });
     return res.json({ floors: next });
+  }),
+);
+
+router.patch(
+  '/:id/assignees',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  asyncRoute(async (req, res) => {
+    const id = param(req.params.id);
+    if (!isValidObjectId(id)) return res.status(404).json({ error: 'Table not found.' });
+    const table = await prisma.table.findFirst({
+      where: { id, restaurantId: req.auth!.restaurantId },
+      select: { id: true, label: true },
+    });
+    if (!table) return res.status(404).json({ error: 'Table not found.' });
+
+    const targetIds = new Set(
+      Array.isArray(req.body.staffIds)
+        ? req.body.staffIds.map((s: unknown) => String(s).trim()).filter((s: string) => isValidObjectId(s))
+        : [],
+    );
+
+    const [staffList, assignMap] = await Promise.all([
+      prisma.staff.findMany({ where: { restaurantId: req.auth!.restaurantId }, select: { id: true } }),
+      getStaffAssignmentsMap(req.auth!.restaurantId),
+    ]);
+
+    await Promise.all(
+      staffList.map(async (s) => {
+        const cur = assignMap.get(s.id) || { assignedFloors: [], assignedTableIds: [] };
+        const hasTable = cur.assignedTableIds.includes(table.id);
+        const shouldHave = targetIds.has(s.id);
+        if (hasTable === shouldHave) return;
+        const nextTableIds = shouldHave
+          ? [...cur.assignedTableIds, table.id]
+          : cur.assignedTableIds.filter((tid) => tid !== table.id);
+        await saveStaffAssignments(s.id, cur.assignedFloors, nextTableIds);
+      }),
+    );
+
+    await recordAudit({
+      restaurantId: req.auth!.restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'table.assignees.updated',
+      targetType: 'Table',
+      targetId: table.id,
+      details: `${table.label}: assigned ${targetIds.size} staff member(s)`,
+    });
+    return res.json({ staffIds: [...targetIds] });
   }),
 );
 

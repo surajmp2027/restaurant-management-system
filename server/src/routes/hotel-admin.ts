@@ -20,8 +20,10 @@ import {
 } from '../lib/website-config.js';
 import {
   defaultPermissionsForRole,
+  getStaffAssignmentsMap,
   getStaffPermissionsMap,
   sanitizePermissions,
+  saveStaffAssignments,
   saveStaffPermissions,
 } from '../lib/staff-permissions.js';
 import { publicMenuRoom, publicSiteRoom, restaurantRoom } from '../realtime/socket.js';
@@ -31,20 +33,59 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 const allowedRoles = ['hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff', 'kitchen'];
 
 router.get('/auth/staff', asyncRoute(async (req, res) => {
-  const [staff, permMap] = await Promise.all([
+  const [staff, permMap, assignMap] = await Promise.all([
     prisma.staff.findMany({
       where: { restaurantId: req.auth!.restaurantId },
       select: { id: true, name: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true },
       orderBy: [{ role: 'asc' }, { name: 'asc' }],
     }),
     getStaffPermissionsMap(req.auth!.restaurantId),
+    getStaffAssignmentsMap(req.auth!.restaurantId),
   ]);
   return res.json({
-    staff: withMongoIds(staff).map((member) => ({
-      ...member,
-      permissions: permMap.get(member.id) || defaultPermissionsForRole(member.role),
-    })),
+    staff: withMongoIds(staff).map((member) => {
+      const assign = assignMap.get(member.id) || { assignedFloors: [], assignedTableIds: [] };
+      return {
+        ...member,
+        permissions: permMap.get(member.id) || defaultPermissionsForRole(member.role),
+        assignedFloors: assign.assignedFloors,
+        assignedTableIds: assign.assignedTableIds,
+      };
+    }),
   });
+}));
+
+router.patch('/auth/staff/:id/assignments', asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Manager or admin access is required to assign floors/tables.' });
+  }
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Staff member not found.' });
+  const target = await prisma.staff.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+    select: { id: true, name: true },
+  });
+  if (!target) return res.status(404).json({ error: 'Staff member not found.' });
+
+  const assignedFloors: string[] = Array.isArray(req.body.assignedFloors)
+    ? [...new Set<string>(req.body.assignedFloors.map((f: unknown) => String(f).trim()).filter(Boolean))]
+    : [];
+  const assignedTableIds: string[] = Array.isArray(req.body.assignedTableIds)
+    ? [...new Set<string>(req.body.assignedTableIds.map((t: unknown) => String(t).trim()).filter((t: string) => isValidObjectId(t)))]
+    : [];
+
+  await saveStaffAssignments(target.id, assignedFloors, assignedTableIds);
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'staff.assignments.updated',
+    targetType: 'Staff',
+    targetId: target.id,
+    details: `${target.name}: floors=[${assignedFloors.join(', ')}], tables=${assignedTableIds.length}`,
+  });
+  return res.json({ assignedFloors, assignedTableIds });
 }));
 
 router.patch('/auth/staff/:id/permissions', asyncRoute(async (req, res) => {

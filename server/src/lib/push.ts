@@ -33,6 +33,7 @@ export async function sendPushToRestaurant(
   restaurantId: string,
   payload: Record<string, unknown>,
   tableId: string | null = null,
+  targetStaffIds: string[] = [],
 ) {
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return;
   webpush.setVapidDetails(
@@ -40,7 +41,20 @@ export async function sendPushToRestaurant(
     process.env.VAPID_PUBLIC_KEY,
     process.env.VAPID_PRIVATE_KEY,
   );
-  const targets: Array<{ staffId?: { not: null }; tableId?: string }> = [{ staffId: { not: null } }];
+  let staffTarget: { staffId: { in: string[] } | { not: null } } = { staffId: { not: null } };
+  if (targetStaffIds.length > 0) {
+    const managers = await prisma.staff.findMany({
+      where: {
+        restaurantId,
+        active: true,
+        role: { in: ['hotel-superadmin', 'hotel-admin', 'admin', 'manager'] },
+      },
+      select: { id: true },
+    });
+    const combinedIds = [...new Set([...targetStaffIds, ...managers.map((m) => m.id)])];
+    staffTarget = { staffId: { in: combinedIds } };
+  }
+  const targets: Array<{ staffId?: { in: string[] } | { not: null }; tableId?: string }> = [staffTarget];
   if (tableId) targets.push({ tableId });
   const subscriptions = await prisma.pushSubscription.findMany({
     where: { restaurantId, OR: targets },

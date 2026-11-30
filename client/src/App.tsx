@@ -67,6 +67,8 @@ type Order = {
   id: string;
   apiId?: string;
   table: string;
+  tableApiId?: string;
+  tableFloor?: string;
   items: string;
   rawItems?: OrderLineItem[];
   subtotal?: number;
@@ -126,7 +128,7 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
     ready: "Ready",
     served: "Served",
   };
-  const tableValue = payload.tableId as { label?: string } | string | undefined;
+  const tableValue = payload.tableId as { _id?: string; id?: string; label?: string; floor?: string } | string | undefined;
   const items = Array.isArray(payload.items)
     ? (payload.items as OrderLineItem[])
     : [];
@@ -139,6 +141,13 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
       typeof tableValue === "object"
         ? tableValue?.label || "QR table"
         : String(payload.table || "QR table"),
+    tableApiId:
+      typeof tableValue === "object"
+        ? String(tableValue?._id || tableValue?.id || "")
+        : typeof tableValue === "string"
+          ? tableValue
+          : "",
+    tableFloor: typeof tableValue === "object" ? String(tableValue?.floor || "") : "",
     items: items.length
       ? `${items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)} items`
       : String(payload.itemsSummary || "QR order"),
@@ -247,7 +256,14 @@ export function Workspace() {
   const [supportOpen, setSupportOpen] = useState(false);
   const [authRefresh, setAuthRefresh] = useState(0);
   const [restaurant, setRestaurant] = useState<{ name: string; slug: string; websiteEnabled?: boolean } | null>(null);
-  const [currentUser, setCurrentUser] = useState<{ name: string; role: string; permissions?: string[] } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{
+    id?: string;
+    name: string;
+    role: string;
+    permissions?: string[];
+    assignedFloors?: string[];
+    assignedTableIds?: string[];
+  } | null>(null);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -317,10 +333,28 @@ export function Workspace() {
       return;
     }
     setSessionReady(false);
-    apiFetch<{ user: { name: string; role: string; preferredLanguage?: "en" | "hi" | "kn"; permissions?: string[] }; restaurant?: { name: string; slug: string; websiteEnabled?: boolean } }>("/session", { token: activeToken })
+    apiFetch<{
+      user: {
+        id?: string;
+        name: string;
+        role: string;
+        preferredLanguage?: "en" | "hi" | "kn";
+        permissions?: string[];
+        assignedFloors?: string[];
+        assignedTableIds?: string[];
+      };
+      restaurant?: { name: string; slug: string; websiteEnabled?: boolean };
+    }>("/session", { token: activeToken })
       .then(({ user, restaurant: venue }) => {
         setLanguage(user.preferredLanguage || "en");
-        setCurrentUser({ name: user.name, role: user.role, permissions: user.permissions });
+        setCurrentUser({
+          id: user.id,
+          name: user.name,
+          role: user.role,
+          permissions: user.permissions,
+          assignedFloors: user.assignedFloors || [],
+          assignedTableIds: user.assignedTableIds || [],
+        });
         if (venue) {
           setRestaurant(venue);
           if ((!venue.websiteEnabled && view === "Website") || (user.permissions && !user.permissions.includes(view))) {
@@ -586,18 +620,37 @@ export function Workspace() {
             <OperationsOverview orders={orders} tables={tables} setView={setView} />
           )}
           {view === "Floor" && (
-            <FloorManagement tables={tables} onTablesChange={setTables} notify={notify} openQrs={() => setShowQrs(true)} />
+            <FloorManagement
+              tables={tables}
+              onTablesChange={setTables}
+              notify={notify}
+              openQrs={() => setShowQrs(true)}
+              assignedFloors={currentUser?.assignedFloors}
+              assignedTableIds={currentUser?.assignedTableIds}
+            />
           )}
           {view === "Kitchen" && (
             <Kitchen orders={orders} progress={progress} notify={notify} />
           )}
           {view === "Orders" && (
-            <OrderList orders={orders} progress={progress} onRefresh={refreshOrders} />
+            <OrderList
+              orders={orders}
+              progress={progress}
+              onRefresh={refreshOrders}
+              assignedFloors={currentUser?.assignedFloors}
+              assignedTableIds={currentUser?.assignedTableIds}
+            />
           )}
           {view === "Menu" && <MenuManager />}
           {view === "Inventory" && <InventoryManagement />}
           {view === "Billing" && <Billing />}
-          {view === "Team" && <TeamManagement websiteEnabled={Boolean(restaurant?.websiteEnabled)} />}
+          {view === "Team" && (
+            <TeamManagement
+              websiteEnabled={Boolean(restaurant?.websiteEnabled)}
+              assignedFloors={currentUser?.assignedFloors}
+              assignedTableIds={currentUser?.assignedTableIds}
+            />
+          )}
           {view === "Reports" && <Reports />}
           {view === "Website" && restaurant?.websiteEnabled && <WebsiteManagement notify={notify} />}
         </div>
@@ -1186,17 +1239,30 @@ function OrderList({
   orders,
   progress,
   onRefresh,
+  assignedFloors = [],
+  assignedTableIds = [],
 }: {
   orders: Order[];
   progress: (id: string) => void;
   onRefresh?: () => void;
+  assignedFloors?: string[];
+  assignedTableIds?: string[];
 }) {
   const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
+  const hasOwnAssignments = assignedFloors.length > 0 || assignedTableIds.length > 0;
+  const [showAllTables, setShowAllTables] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
-  const visible = orders.filter((o) =>
-    filter === "active" ? o.status !== "Served" : filter === "completed" ? o.status === "Served" : true,
-  );
+  const visible = orders.filter((o) => {
+    const statusOk =
+      filter === "active" ? o.status !== "Served" : filter === "completed" ? o.status === "Served" : true;
+    if (!statusOk) return false;
+    if (!hasOwnAssignments || showAllTables) return true;
+    return (
+      (o.tableApiId && assignedTableIds.includes(o.tableApiId)) ||
+      (o.tableFloor && assignedFloors.some((f) => f.toLowerCase() === o.tableFloor!.toLowerCase()))
+    );
+  });
   const orderPagination = usePagination(visible, 10);
   return (
     <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
@@ -1220,6 +1286,18 @@ function OrderList({
           >
             Completed
           </button>
+          {hasOwnAssignments && (
+            <button
+              onClick={() => setShowAllTables((v) => !v)}
+              className={`rounded-md border px-3 py-2 text-xs font-bold ${
+                !showAllTables
+                  ? "border-moss bg-leaf text-moss"
+                  : "border-ink/15 text-ink/65 hover:bg-paper"
+              }`}
+            >
+              {showAllTables ? "My tables" : "My tables · Show all"}
+            </button>
+          )}
         </div>
         {onRefresh && (
           <button

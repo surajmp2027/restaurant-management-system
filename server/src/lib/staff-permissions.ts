@@ -87,3 +87,102 @@ export async function saveStaffPermissions(staffId: string, permissions: ModuleP
     ],
   });
 }
+
+export interface StaffAssignment {
+  assignedFloors: string[];
+  assignedTableIds: string[];
+}
+
+export async function getStaffAssignmentsMap(restaurantId: string): Promise<Map<string, StaffAssignment>> {
+  const map = new Map<string, StaffAssignment>();
+  try {
+    const raw = (await prisma.$runCommandRaw({
+      find: 'Staff',
+      filter: { restaurantId: { $oid: restaurantId } },
+      projection: { assignedFloors: 1, assignedTableIds: 1 },
+    })) as {
+      cursor?: {
+        firstBatch?: Array<{ _id?: { $oid?: string }; assignedFloors?: unknown; assignedTableIds?: unknown }>;
+      };
+    };
+    for (const doc of raw?.cursor?.firstBatch || []) {
+      const id = doc._id?.$oid;
+      if (id) {
+        map.set(id, {
+          assignedFloors: Array.isArray(doc.assignedFloors)
+            ? doc.assignedFloors.map((f) => String(f).trim()).filter(Boolean)
+            : [],
+          assignedTableIds: Array.isArray(doc.assignedTableIds)
+            ? doc.assignedTableIds.map((t) => String(t).trim()).filter(Boolean)
+            : [],
+        });
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+export async function getStaffAssignment(staffId: string): Promise<StaffAssignment> {
+  try {
+    const raw = (await prisma.$runCommandRaw({
+      find: 'Staff',
+      filter: { _id: { $oid: staffId } },
+      projection: { assignedFloors: 1, assignedTableIds: 1 },
+      limit: 1,
+    })) as { cursor?: { firstBatch?: Array<{ assignedFloors?: unknown; assignedTableIds?: unknown }> } };
+    const doc = raw?.cursor?.firstBatch?.[0];
+    return {
+      assignedFloors: Array.isArray(doc?.assignedFloors)
+        ? doc.assignedFloors.map((f) => String(f).trim()).filter(Boolean)
+        : [],
+      assignedTableIds: Array.isArray(doc?.assignedTableIds)
+        ? doc.assignedTableIds.map((t) => String(t).trim()).filter(Boolean)
+        : [],
+    };
+  } catch {
+    return { assignedFloors: [], assignedTableIds: [] };
+  }
+}
+
+export async function saveStaffAssignments(
+  staffId: string,
+  assignedFloors: string[],
+  assignedTableIds: string[],
+): Promise<void> {
+  await prisma.$runCommandRaw({
+    update: 'Staff',
+    updates: [
+      {
+        q: { _id: { $oid: staffId } },
+        u: { $set: { assignedFloors, assignedTableIds } },
+      },
+    ],
+  });
+}
+
+/** Resolves active staff IDs assigned to a table directly or via its floor; returns [] if unassigned (fallback to all). */
+export async function resolveAssignedStaffIdsForTable(
+  restaurantId: string,
+  tableId: string,
+  floor: string,
+): Promise<string[]> {
+  const [activeStaff, assignMap] = await Promise.all([
+    prisma.staff.findMany({
+      where: { restaurantId, active: true },
+      select: { id: true },
+    }),
+    getStaffAssignmentsMap(restaurantId),
+  ]);
+  const floorLower = floor.trim().toLowerCase();
+  const matched: string[] = [];
+  for (const s of activeStaff) {
+    const a = assignMap.get(s.id);
+    if (!a) continue;
+    const hasTable = a.assignedTableIds.includes(tableId);
+    const hasFloor = a.assignedFloors.some((f) => f.toLowerCase() === floorLower);
+    if (hasTable || hasFloor) matched.push(s.id);
+  }
+  return matched;
+}

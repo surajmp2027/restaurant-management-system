@@ -33,11 +33,15 @@ export default function FloorManagement({
   onTablesChange,
   notify,
   openQrs,
+  assignedFloors = [],
+  assignedTableIds = [],
 }: {
   tables: FloorTable[];
   onTablesChange: (updater: (current: FloorTable[]) => FloorTable[]) => void;
   notify: (message: string) => void;
   openQrs?: () => void;
+  assignedFloors?: string[];
+  assignedTableIds?: string[];
 }) {
   const { t } = useLanguage();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -52,6 +56,10 @@ export default function FloorManagement({
   const [newSectionName, setNewSectionName] = useState("");
   const [renamingSection, setRenamingSection] = useState<{ oldName: string; newName: string } | null>(null);
   const [sectionError, setSectionError] = useState("");
+  const [staffList, setStaffList] = useState<{ id: string; name: string; role: string; active: boolean; assignedFloors?: string[]; assignedTableIds?: string[] }[]>([]);
+  const [savingAssignees, setSavingAssignees] = useState(false);
+  const hasOwnAssignments = assignedFloors.length > 0 || assignedTableIds.length > 0;
+  const [showAllTables, setShowAllTables] = useState(false);
   const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [tilt, setTilt] = useState(58);
   const [yaw, setYaw] = useState(-32);
@@ -64,7 +72,12 @@ export default function FloorManagement({
         if (res.floors && res.floors.length > 0) setSavedFloors(res.floors);
       })
       .catch(() => {});
-  }, []);
+    if (canEdit) {
+      void apiFetch<{ staff: { id: string; name: string; role: string; active: boolean; assignedFloors?: string[]; assignedTableIds?: string[] }[] }>("/auth/staff", { token: token() })
+        .then((res) => setStaffList((res.staff || []).filter((s) => s.active)))
+        .catch(() => {});
+    }
+  }, [canEdit]);
   const floors = useMemo(() => {
     const merged = [...savedFloors];
     for (const table of tables) {
@@ -136,7 +149,14 @@ export default function FloorManagement({
     }
   };
   const floor = activeFloor || floors[0] || "Main dining room";
-  const floorTables = tables.filter((table) => table.floor === floor);
+  const floorTables = tables.filter((table) => {
+    if (table.floor !== floor) return false;
+    if (!hasOwnAssignments || showAllTables) return true;
+    return (
+      (table.apiId && assignedTableIds.includes(table.apiId)) ||
+      assignedFloors.some((f) => f.toLowerCase() === (table.floor || "").toLowerCase())
+    );
+  });
   const selected = tables.find((table) => table.apiId === selectedId) || null;
 
   useEffect(() => {
@@ -283,6 +303,18 @@ export default function FloorManagement({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {hasOwnAssignments && (
+            <button
+              onClick={() => setShowAllTables((v) => !v)}
+              className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold ${
+                !showAllTables
+                  ? "border-moss bg-leaf text-moss"
+                  : "border-ink/15 bg-white hover:bg-paper"
+              }`}
+            >
+              {showAllTables ? "Show my tables" : "My tables · Show all"}
+            </button>
+          )}
           {openQrs && (
             <button
               onClick={openQrs}
@@ -675,6 +707,67 @@ export default function FloorManagement({
                       <Check size={15} />
                       {saving ? "Saving…" : t("floor.save")}
                     </button>
+                    {selected.apiId && staffList.length > 0 && (
+                      <div className="mt-3 space-y-2 border-t border-ink/10 pt-3">
+                        <p className="m-0 text-[10px] font-bold">Assigned staff for {selected.label}</p>
+                        <div className="max-h-32 space-y-1 overflow-y-auto">
+                          {staffList.map((member) => {
+                            const viaFloor = (member.assignedFloors || []).some(
+                              (f) => f.toLowerCase() === selected.floor.toLowerCase(),
+                            );
+                            const direct = (member.assignedTableIds || []).includes(selected.apiId!);
+                            return (
+                              <label key={member.id} className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-ink/10 px-2.5 py-1.5 text-[11px]">
+                                <span className="flex items-center gap-2 truncate">
+                                  <input
+                                    type="checkbox"
+                                    disabled={savingAssignees}
+                                    checked={direct}
+                                    onChange={async () => {
+                                      const currentDirectIds = staffList
+                                        .filter((m) => (m.assignedTableIds || []).includes(selected.apiId!))
+                                        .map((m) => m.id);
+                                      const nextIds = direct
+                                        ? currentDirectIds.filter((id) => id !== member.id)
+                                        : [...currentDirectIds, member.id];
+                                      setSavingAssignees(true);
+                                      try {
+                                        await apiFetch(`/tables/${selected.apiId}/assignees`, {
+                                          method: "PATCH",
+                                          token: token(),
+                                          body: { staffIds: nextIds },
+                                        });
+                                        setStaffList((cur) =>
+                                          cur.map((m) =>
+                                            m.id === member.id
+                                              ? {
+                                                  ...m,
+                                                  assignedTableIds: direct
+                                                    ? (m.assignedTableIds || []).filter((tid) => tid !== selected.apiId)
+                                                    : [...(m.assignedTableIds || []), selected.apiId!],
+                                                }
+                                              : m,
+                                          ),
+                                        );
+                                        notify(`Updated assignees for ${selected.label}`);
+                                      } catch (err) {
+                                        setError(err instanceof Error ? err.message : "Could not update assignees.");
+                                      } finally {
+                                        setSavingAssignees(false);
+                                      }
+                                    }}
+                                  />
+                                  <span className="truncate font-semibold">{member.name}</span>
+                                </span>
+                                <span className="shrink-0 text-[9px] text-ink/50">
+                                  {viaFloor ? "via floor" : member.role}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <p className="m-0 text-[9px] text-ink/45">
                       Drag the table on the map to save its position.
                     </p>

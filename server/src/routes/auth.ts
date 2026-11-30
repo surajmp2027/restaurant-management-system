@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
-import { getStaffPermissions } from '../lib/staff-permissions.js';
+import { getStaffAssignment, getStaffPermissions } from '../lib/staff-permissions.js';
 import { authenticate, signToken } from '../middleware/auth.js';
 
 const router = Router();
@@ -69,9 +69,10 @@ router.get('/session', authenticate, asyncRoute(async (req, res) => {
       select: { preferredLanguage: true },
     }),
   ]);
-  const [website, permissions] = await Promise.all([
+  const [website, permissions, assignment] = await Promise.all([
     restaurant ? getRestaurantWebsiteConfig(restaurant.id, restaurant.name) : Promise.resolve(null),
     getStaffPermissions(req.auth!.id, req.auth!.role),
+    getStaffAssignment(req.auth!.id),
   ]);
   return res.json({
     user: {
@@ -80,6 +81,8 @@ router.get('/session', authenticate, asyncRoute(async (req, res) => {
       role: req.auth!.role,
       preferredLanguage: staff?.preferredLanguage || 'en',
       permissions,
+      assignedFloors: assignment.assignedFloors,
+      assignedTableIds: assignment.assignedTableIds,
     },
     restaurant: restaurant
       ? { ...restaurant, _id: restaurant.id, websiteEnabled: Boolean(website?.enabled) }

@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
+import { resolveAssignedStaffIdsForTable } from '../lib/staff-permissions.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
@@ -506,19 +507,27 @@ router.post('/tables/:code/cash-request', asyncRoute(async (req, res) => {
     data: { paymentStatus: 'cash-pending' },
   });
 
+  const assignedStaffIds = await resolveAssignedStaffIdsForTable(table.restaurantId, table.id, table.floor);
   const call = {
     tableId: table.id,
     label: table.label,
+    floor: table.floor,
     amount: orders.reduce((sum, order) => sum + order.total, 0),
     status: 'cash-pending',
+    assignedStaffIds,
   };
   const io = req.app.get('io') as SocketServer;
   io.to(restaurantRoom(table.restaurantId)).emit('cash:request', call);
-  await sendPushToRestaurant(table.restaurantId, {
-    title: 'Cash requested',
-    body: `${table.label} asked staff to collect the bill.`,
-    data: { tableId: table.id },
-  });
+  await sendPushToRestaurant(
+    table.restaurantId,
+    {
+      title: 'Cash requested',
+      body: `${table.label} (${table.floor}) asked staff to collect the bill.`,
+      data: { tableId: table.id },
+    },
+    null,
+    assignedStaffIds,
+  );
 
   return res.json({ ok: true, request: call });
 }));
@@ -533,10 +542,28 @@ router.post('/tables/:code/call-staff', callStaffLimiter, asyncRoute(async (req,
     select: { id: true, label: true, status: true, callAt: true },
   });
 
-  const call = { tableId: table.id, label: table.label, status: 'needs-help', callAt: updated.callAt };
+  const assignedStaffIds = await resolveAssignedStaffIdsForTable(table.restaurantId, table.id, table.floor);
+  const call = {
+    tableId: table.id,
+    label: table.label,
+    floor: table.floor,
+    status: 'needs-help',
+    callAt: updated.callAt,
+    assignedStaffIds,
+  };
   const io = req.app.get('io') as SocketServer;
   io.to(restaurantRoom(table.restaurantId)).emit('table:help', call);
   io.to(tableRoom(table.id)).emit('table:help:received', { status: 'received' });
+  await sendPushToRestaurant(
+    table.restaurantId,
+    {
+      title: 'Table needs assistance',
+      body: `${table.label} (${table.floor}) called for staff.`,
+      data: { tableId: table.id },
+    },
+    null,
+    assignedStaffIds,
+  );
 
   return res.json({ ok: true, table: { ...updated, _id: updated.id } });
 }));
