@@ -30,6 +30,7 @@ html.dark .hover\:bg-leaf:hover { background-color: #24443c !important; }
 html.dark .hover\:text-ink:hover { color: #ffffff !important; }
 html.dark .bg-white,
 html.dark .bg-white\/95 { background-color: #14221f !important; }
+html.dark .public-site-theme .bg-white { background-color: #ffffff !important; }
 html.dark .bg-leaf,
 html.dark .bg-leaf\/60,
 html.dark .bg-leaf\/50,

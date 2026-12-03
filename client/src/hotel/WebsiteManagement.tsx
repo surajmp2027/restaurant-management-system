@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Eye, EyeOff, Globe, ImagePlus, Monitor, Save, Smartphone, Star, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, Globe, ImagePlus, Monitor, Plus, Save, Smartphone, Star, Trash2 } from 'lucide-react';
 import { apiFetch, apiUpload } from '../api';
-import { HotelWebsiteView, type SiteMenuItem, type WebsiteConfig } from '../site/HotelWebsite';
+import {
+  DEFAULT_SECTION_ORDER,
+  HotelWebsiteView,
+  type CustomSectionLayout,
+  type CustomWebsiteSection,
+  type SiteMenuItem,
+  type WebsiteConfig,
+} from '../site/HotelWebsite';
 import { WebsitePatternPicker } from '../websitePatterns';
 
 type AdminReview = {
@@ -129,6 +136,75 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
 
   if (loading) return <p className="rounded-xl bg-white p-8 text-center text-xs text-ink/50">Loading website settings…</p>;
   if (!config) return <p className="rounded-xl bg-orange-50 p-6 text-xs text-coral">{error || 'Website unavailable.'}</p>;
+
+  const customSections = config.customSections || [];
+  const sectionOrder = (() => {
+    const base = Array.isArray(config.sectionOrder) && config.sectionOrder.length
+      ? [...config.sectionOrder]
+      : [...DEFAULT_SECTION_ORDER];
+    for (const k of DEFAULT_SECTION_ORDER) if (!base.includes(k)) base.push(k);
+    for (const s of customSections) {
+      const k = `custom:${s.id}`;
+      if (!base.includes(k)) base.push(k);
+    }
+    return base;
+  })();
+
+  const moveSection = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= sectionOrder.length) return;
+    const next = [...sectionOrder];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    setConfig({ ...config, sectionOrder: next });
+  };
+
+  const addCustomSection = () => {
+    if (customSections.length >= 8) return setError('Maximum 8 custom sections allowed.');
+    const id = `sec-${Date.now().toString(36)}`;
+    const nextSec: CustomWebsiteSection = {
+      id,
+      enabled: true,
+      layout: 'cards',
+      eyebrow: 'Specials',
+      title: 'Chef’s Seasonal Highlights',
+      body: 'Add your own story, catering packages, events, or tasting menu.',
+      ctaLabel: '',
+      ctaUrl: '',
+      items: ['Weekend Tasting Menu', 'Private Dining Room', 'Custom Event Catering'],
+    };
+    setConfig({
+      ...config,
+      customSections: [...customSections, nextSec],
+      sectionOrder: [...sectionOrder, `custom:${id}`],
+    });
+  };
+
+  const updateCustomSection = (id: string, patch: Partial<CustomWebsiteSection>) => {
+    setConfig({
+      ...config,
+      customSections: customSections.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    });
+  };
+
+  const removeCustomSection = (id: string) => {
+    setConfig({
+      ...config,
+      customSections: customSections.filter((s) => s.id !== id),
+      sectionOrder: sectionOrder.filter((k) => k !== `custom:${id}`),
+    });
+  };
+
+  const sectionLabel = (key: string) => {
+    if (key === 'highlights') return 'Highlights strip';
+    if (key === 'about') return `Story (${config.aboutTitle || 'About'})`;
+    if (key === 'menu') return 'Live menu & search';
+    if (key === 'booking') return 'Online table booking';
+    if (key === 'gallery') return 'Photo gallery';
+    if (key === 'reviews') return 'Guest reviews';
+    const custom = customSections.find((s) => `custom:${s.id}` === key);
+    return custom ? `Custom: ${custom.title || 'Untitled'}` : key;
+  };
 
   return (
     <div className="space-y-5">
@@ -300,38 +376,162 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
         <div className="space-y-4 rounded-xl border border-ink/10 bg-white p-5 shadow-panel">
           <h2 className="m-0 text-sm font-bold">Sections &amp; Gallery</h2>
           <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={config.showMenuSection}
-                onChange={(e) => setConfig({ ...config, showMenuSection: e.target.checked })}
-              />
-              Show live menu section
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={config.showBookingSection !== false}
-                onChange={(e) => setConfig({ ...config, showBookingSection: e.target.checked })}
-              />
-              Show online table booking form
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={config.showGallerySection}
-                onChange={(e) => setConfig({ ...config, showGallerySection: e.target.checked })}
-              />
-              Show photo gallery section
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={config.showReviewsSection}
-                onChange={(e) => setConfig({ ...config, showReviewsSection: e.target.checked })}
-              />
-              Show real-time guest reviews section
-            </label>
+            <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-ink/55">Section order &amp; visibility</p>
+            <div className="divide-y divide-ink/10 rounded-lg border border-ink/10">
+              {sectionOrder.map((key, idx) => {
+                const custom = customSections.find((s) => `custom:${s.id}` === key);
+                const canToggle = ['menu', 'booking', 'gallery', 'reviews'].includes(key) || Boolean(custom);
+                const isVisible =
+                  key === 'menu'
+                    ? config.showMenuSection
+                    : key === 'booking'
+                      ? config.showBookingSection !== false
+                      : key === 'gallery'
+                        ? config.showGallerySection
+                        : key === 'reviews'
+                          ? config.showReviewsSection
+                          : custom
+                            ? custom.enabled
+                            : true;
+                const toggle = () => {
+                  if (key === 'menu') setConfig({ ...config, showMenuSection: !config.showMenuSection });
+                  else if (key === 'booking') setConfig({ ...config, showBookingSection: config.showBookingSection === false });
+                  else if (key === 'gallery') setConfig({ ...config, showGallerySection: !config.showGallerySection });
+                  else if (key === 'reviews') setConfig({ ...config, showReviewsSection: !config.showReviewsSection });
+                  else if (custom) updateCustomSection(custom.id, { enabled: !custom.enabled });
+                };
+                return (
+                  <div key={key} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {canToggle && (
+                        <input type="checkbox" checked={isVisible} onChange={toggle} />
+                      )}
+                      <span className={`truncate font-semibold ${isVisible ? '' : 'line-through opacity-45'}`}>
+                        {sectionLabel(key)}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveSection(idx, -1)}
+                        aria-label={`Move ${sectionLabel(key)} up`}
+                        className="rounded border border-ink/10 p-1 hover:bg-paper disabled:opacity-30"
+                      >
+                        <ArrowUp size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === sectionOrder.length - 1}
+                        onClick={() => moveSection(idx, 1)}
+                        aria-label={`Move ${sectionLabel(key)} down`}
+                        className="rounded border border-ink/10 p-1 hover:bg-paper disabled:opacity-30"
+                      >
+                        <ArrowDown size={12} />
+                      </button>
+                      {custom && (
+                        <button
+                          type="button"
+                          onClick={() => removeCustomSection(custom.id)}
+                          aria-label={`Delete ${custom.title}`}
+                          className="rounded border border-ink/10 p-1 text-coral hover:bg-orange-50"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-ink/10 pt-3">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-ink/55">Custom sections ({customSections.length}/8)</p>
+              <button
+                type="button"
+                onClick={addCustomSection}
+                className="inline-flex items-center gap-1 rounded-lg bg-ink px-2.5 py-1 text-[10px] font-bold text-white"
+              >
+                <Plus size={12} /> Add custom section
+              </button>
+            </div>
+            {customSections.length === 0 ? (
+              <p className="m-0 rounded-lg bg-paper p-3 text-[11px] text-ink/55">
+                Add custom sections like Chef’s Specials, Catering, Events, or Private Dining and reorder them above.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {customSections.map((sec) => (
+                  <div key={sec.id} className="space-y-2 rounded-lg border border-ink/10 p-3">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field
+                        label="Eyebrow"
+                        value={sec.eyebrow}
+                        onChange={(v) => updateCustomSection(sec.id, { eyebrow: v })}
+                        placeholder="Events"
+                      />
+                      <label className="block text-[10px] font-bold">
+                        Layout style
+                        <select
+                          value={sec.layout}
+                          onChange={(e) => updateCustomSection(sec.id, { layout: e.target.value as CustomSectionLayout })}
+                          className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-2.5 text-xs font-normal"
+                        >
+                          <option value="banner">Callout banner</option>
+                          <option value="split">Two-column split</option>
+                          <option value="cards">Feature cards grid</option>
+                        </select>
+                      </label>
+                    </div>
+                    <Field
+                      label="Section title"
+                      value={sec.title}
+                      onChange={(v) => updateCustomSection(sec.id, { title: v })}
+                    />
+                    <label className="block text-[10px] font-bold">
+                      Description
+                      <textarea
+                        rows={2}
+                        value={sec.body}
+                        onChange={(e) => updateCustomSection(sec.id, { body: e.target.value })}
+                        className="mt-1.5 w-full rounded-lg border border-ink/15 p-2 text-xs font-normal"
+                      />
+                    </label>
+                    {sec.layout !== 'banner' && (
+                      <label className="block text-[10px] font-bold">
+                        Highlight items (one per line, max 6)
+                        <textarea
+                          rows={3}
+                          value={sec.items.join('\n')}
+                          onChange={(e) =>
+                            updateCustomSection(sec.id, {
+                              items: e.target.value.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6),
+                            })
+                          }
+                          className="mt-1.5 w-full rounded-lg border border-ink/15 p-2 text-xs font-normal"
+                        />
+                      </label>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field
+                        label="Button label (optional)"
+                        value={sec.ctaLabel}
+                        onChange={(v) => updateCustomSection(sec.id, { ctaLabel: v })}
+                        placeholder="View catering menu"
+                      />
+                      <Field
+                        label="Button URL (optional)"
+                        value={sec.ctaUrl}
+                        onChange={(v) => updateCustomSection(sec.id, { ctaUrl: v })}
+                        placeholder="https://..."
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {categories.length > 0 && (
@@ -536,6 +736,7 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
                   menu={previewMenu}
                   reviews={reviews.filter((r) => r.approved)}
                   previewMode
+                  compactPreview
                 />
               </div>
             </div>

@@ -14,10 +14,13 @@ import { getHiddenReviewIds, setReviewApproval } from '../lib/reviews.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import {
+  DEFAULT_SECTION_ORDER,
   getRestaurantWebsiteConfig,
   sanitizeHttpUrl,
   saveRestaurantWebsiteConfig,
   WEBSITE_PATTERNS,
+  type CustomSectionLayout,
+  type CustomWebsiteSection,
   type WebsitePattern,
 } from '../lib/website-config.js';
 import {
@@ -646,6 +649,50 @@ router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, re
       ? (body.pattern as WebsitePattern)
       : current.pattern;
 
+  const nextCustomSections: CustomWebsiteSection[] = Array.isArray(body.customSections)
+    ? body.customSections
+        .slice(0, 8)
+        .map((raw): CustomWebsiteSection | null => {
+          if (!raw || typeof raw !== 'object') return null;
+          const s = raw as Record<string, unknown>;
+          const id = String(s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || randomUUID().slice(0, 8);
+          const layout: CustomSectionLayout =
+            s.layout === 'split' || s.layout === 'cards' ? s.layout : 'banner';
+          return {
+            id,
+            enabled: s.enabled !== false,
+            layout,
+            eyebrow: String(s.eyebrow || '').trim().slice(0, 60),
+            title: String(s.title || '').trim().slice(0, 120),
+            body: String(s.body || '').trim().slice(0, 1200),
+            ctaLabel: String(s.ctaLabel || '').trim().slice(0, 40),
+            ctaUrl: sanitizeHttpUrl(s.ctaUrl),
+            items: Array.isArray(s.items)
+              ? s.items.map((item) => String(item).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+              : [],
+          };
+        })
+        .filter((s): s is CustomWebsiteSection => Boolean(s))
+    : current.customSections;
+
+  const validCustomKeys = new Set(nextCustomSections.map((s) => `custom:${s.id}`));
+  const builtInSet = new Set<string>(DEFAULT_SECTION_ORDER);
+  const nextSectionOrder: string[] = Array.isArray(body.sectionOrder)
+    ? [
+        ...new Set(
+          body.sectionOrder
+            .map((k) => String(k).trim())
+            .filter((k) => builtInSet.has(k) || validCustomKeys.has(k)),
+        ),
+      ]
+    : [...current.sectionOrder];
+  for (const key of DEFAULT_SECTION_ORDER) {
+    if (!nextSectionOrder.includes(key)) nextSectionOrder.push(key);
+  }
+  for (const key of validCustomKeys) {
+    if (!nextSectionOrder.includes(key)) nextSectionOrder.push(key);
+  }
+
   const next = {
     ...current,
     pattern: nextPattern,
@@ -656,6 +703,8 @@ router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, re
     highlights: Array.isArray(body.highlights)
       ? body.highlights.map((h) => String(h).trim().slice(0, 80)).filter(Boolean).slice(0, 4)
       : current.highlights,
+    sectionOrder: nextSectionOrder,
+    customSections: nextCustomSections,
     heroTitle: body.heroTitle !== undefined ? String(body.heroTitle).trim().slice(0, 120) : current.heroTitle,
     heroSubtitle: body.heroSubtitle !== undefined ? String(body.heroSubtitle).trim().slice(0, 300) : current.heroSubtitle,
     aboutTitle: body.aboutTitle !== undefined ? String(body.aboutTitle).trim().slice(0, 120) : current.aboutTitle,

@@ -15,6 +15,29 @@ export interface WebsiteGalleryImage {
   caption: string;
 }
 
+export type CustomSectionLayout = 'banner' | 'split' | 'cards';
+
+export interface CustomWebsiteSection {
+  id: string;
+  enabled: boolean;
+  layout: CustomSectionLayout;
+  eyebrow: string;
+  title: string;
+  body: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  items: string[];
+}
+
+export const DEFAULT_SECTION_ORDER = [
+  'highlights',
+  'about',
+  'menu',
+  'booking',
+  'gallery',
+  'reviews',
+] as const;
+
 export interface WebsiteConfig {
   enabled: boolean;
   pattern: WebsitePattern;
@@ -23,6 +46,8 @@ export interface WebsiteConfig {
   cuisineType: string;
   priceRange: string;
   highlights: string[];
+  sectionOrder: string[];
+  customSections: CustomWebsiteSection[];
   heroTitle: string;
   heroSubtitle: string;
   heroImageUrl: string;
@@ -71,6 +96,8 @@ export function defaultWebsiteConfig(
       'Instant online table booking',
       'Live kitchen-to-table service',
     ],
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
+    customSections: [],
     heroTitle: restaurantName,
     heroSubtitle: 'Freshly prepared dishes, warm hospitality, and effortless table dining.',
     heroImageUrl: '',

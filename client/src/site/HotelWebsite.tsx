@@ -16,6 +16,29 @@ import {
 import { API_BASE_URL, apiFetch } from '../api';
 import { WEBSITE_PATTERNS, type WebsitePattern } from '../websitePatterns';
 
+export type CustomSectionLayout = 'banner' | 'split' | 'cards';
+
+export type CustomWebsiteSection = {
+  id: string;
+  enabled: boolean;
+  layout: CustomSectionLayout;
+  eyebrow: string;
+  title: string;
+  body: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  items: string[];
+};
+
+export const DEFAULT_SECTION_ORDER = [
+  'highlights',
+  'about',
+  'menu',
+  'booking',
+  'gallery',
+  'reviews',
+] as const;
+
 export type WebsiteConfig = {
   enabled: boolean;
   pattern: WebsitePattern;
@@ -24,6 +47,8 @@ export type WebsiteConfig = {
   cuisineType?: string;
   priceRange?: string;
   highlights?: string[];
+  sectionOrder?: string[];
+  customSections?: CustomWebsiteSection[];
   heroTitle: string;
   heroSubtitle: string;
   heroImageUrl: string;
@@ -85,12 +110,14 @@ export function HotelWebsiteView({
   menu,
   reviews,
   previewMode = false,
+  compactPreview = false,
 }: {
   restaurant: { id: string; name: string; slug: string; city?: string; country?: string };
   website: WebsiteConfig;
   menu: SiteMenuItem[];
   reviews: SiteReview[];
   previewMode?: boolean;
+  compactPreview?: boolean;
 }) {
   const theme = WEBSITE_PATTERNS.find((p) => p.id === website.pattern) || WEBSITE_PATTERNS[0];
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,9 +250,469 @@ export function HotelWebsiteView({
   };
 
   const showBooking = website.showBookingSection !== false;
+  const customMap = useMemo(
+    () => new Map((website.customSections || []).map((s) => [`custom:${s.id}`, s])),
+    [website.customSections],
+  );
+  const resolvedOrder = useMemo(() => {
+    const base = Array.isArray(website.sectionOrder) && website.sectionOrder.length
+      ? [...website.sectionOrder]
+      : [...DEFAULT_SECTION_ORDER];
+    for (const key of DEFAULT_SECTION_ORDER) {
+      if (!base.includes(key)) base.push(key);
+    }
+    for (const s of website.customSections || []) {
+      const k = `custom:${s.id}`;
+      if (!base.includes(k)) base.push(k);
+    }
+    return base;
+  }, [website.sectionOrder, website.customSections]);
+
+  const renderSection = (sectionKey: string) => {
+    if (sectionKey === 'highlights') {
+      return (
+        <section key="highlights" className="mx-auto max-w-6xl px-5 pt-10">
+          <div className={`grid gap-3 ${compactPreview ? 'grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'}`}>
+            {highlights.map((item, idx) => (
+              <div key={idx} className={`flex items-center gap-3 rounded-xl border px-4 py-3.5 shadow-sm ${theme.cardBg}`}>
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-extrabold ${theme.accent}`}>
+                  0{idx + 1}
+                </span>
+                <p className="m-0 text-xs font-bold leading-4">{item}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    }
+    if (sectionKey === 'about') {
+      return (
+        <section key="about" id="about" className="mx-auto max-w-5xl px-5 py-14 text-center">
+          <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">OUR STORY</p>
+          <h2 className="m-0 font-display text-3xl font-extrabold">{website.aboutTitle}</h2>
+          <p className="mx-auto mt-3 max-w-2xl text-sm leading-7 opacity-80">{website.aboutText}</p>
+        </section>
+      );
+    }
+    if (sectionKey === 'menu' && website.showMenuSection) {
+      return (
+        <section key="menu" id="menu" className="mx-auto max-w-6xl px-5 py-8">
+          <div className="mb-6 text-center">
+            <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">FRESH FROM THE KITCHEN</p>
+            <h2 className="m-0 font-display text-3xl font-extrabold">Our Menu</h2>
+          </div>
+
+          {/* Search, Category Tabs & Dietary Quick Filters */}
+          <div className={`mb-8 space-y-3 rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1">
+                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-45" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search dishes, flavors, or ingredients…"
+                  className="w-full rounded-xl border border-current/15 bg-transparent py-2.5 pl-9 pr-3 text-xs outline-none focus:border-current/40"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {DIETARY_QUICK_FILTERS.map((tag) => {
+                  const active = activeFilters.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => toggleFilter(tag)}
+                      className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                        active ? theme.accent : 'border border-current/15 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {categories.length > 1 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {categories.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                        active ? theme.accent : 'bg-current/5 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {filteredMenuByCategory.length === 0 ? (
+            <div className={`rounded-2xl border p-8 text-center text-sm opacity-70 ${theme.cardBg}`}>
+              {baseMenu.length === 0
+                ? 'Menu items will appear here soon.'
+                : 'No dishes match your search or dietary filters.'}
+            </div>
+          ) : (
+            <div className="space-y-10">
+              {filteredMenuByCategory.map(([cat, items]) => (
+                <div key={cat}>
+                  <div className="mb-4 flex items-center justify-between border-b border-current/10 pb-2">
+                    <h3 className="m-0 font-display text-xl font-bold">{cat}</h3>
+                    <span className="text-[11px] font-semibold opacity-55">{items.length} dishes</span>
+                  </div>
+                  <div className={`grid gap-4 ${compactPreview ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+                    {items.map((item) => {
+                      const shownPrice = item.effectivePrice ?? item.price;
+                      return (
+                        <article key={item._id} className={`flex flex-col overflow-hidden rounded-2xl border p-4 shadow-sm transition hover:shadow-md ${theme.cardBg}`}>
+                          {item.imageUrl && (
+                            <img
+                              src={item.imageUrl}
+                              alt={item.name}
+                              loading="lazy"
+                              className="mb-3 h-44 w-full rounded-xl object-cover"
+                            />
+                          )}
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <h4 className="m-0 text-sm font-bold">{item.name}</h4>
+                              {item.description && (
+                                <p className="mb-0 mt-1 text-xs leading-relaxed opacity-70">{item.description}</p>
+                              )}
+                            </div>
+                            <div className="shrink-0 text-right tabular-nums">
+                              <b className="block text-sm">{inr(shownPrice)}</b>
+                              {item.isHappyHour && shownPrice < item.price && (
+                                <small className="text-[10px] line-through opacity-50">{inr(item.price)}</small>
+                              )}
+                            </div>
+                          </div>
+                          {(item.dietary?.length > 0 || item.isCombo || item.portion || item.isHappyHour) && (
+                            <div className="mt-auto flex flex-wrap gap-1 pt-3">
+                              {item.isHappyHour && (
+                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${theme.accent}`}>
+                                  Happy Hour
+                                </span>
+                              )}
+                              {item.isCombo && (
+                                <span className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold">
+                                  Combo
+                                </span>
+                              )}
+                              {item.portion && (
+                                <span className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold">
+                                  {item.portion}
+                                </span>
+                              )}
+                              {item.dietary?.map((tag) => (
+                                <span key={tag} className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold">
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      );
+    }
+    if (sectionKey === 'booking' && showBooking) {
+      return (
+        <section key="booking" id="reserve" className="mx-auto max-w-6xl px-5 py-12">
+          <div className={`grid gap-6 overflow-hidden rounded-3xl border p-6 shadow-sm sm:p-8 ${compactPreview ? 'grid-cols-1' : 'md:grid-cols-5'} ${theme.cardBg}`}>
+            <div className={compactPreview ? 'space-y-4' : 'space-y-4 md:col-span-2'}>
+              <p className="m-0 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">RESERVATIONS</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Book your table</h2>
+              <p className="m-0 text-xs leading-6 opacity-75">
+                Reserve a table ahead of time. Your booking goes straight to our host desk and reserves an open table for your chosen slot.
+              </p>
+              <div className="space-y-2 pt-2 text-xs opacity-85">
+                {website.footerHours && <p className="m-0 flex items-center gap-2"><Clock size={14} /> {website.footerHours}</p>}
+                {website.footerPhone && <p className="m-0 flex items-center gap-2"><Phone size={14} /> {website.footerPhone}</p>}
+                {website.footerAddress && <p className="m-0 flex items-center gap-2"><MapPin size={14} /> {website.footerAddress}</p>}
+              </div>
+            </div>
+            <form onSubmit={(e) => void submitBooking(e)} className={compactPreview ? 'space-y-3' : 'space-y-3 md:col-span-3'}>
+              {bookingSuccess && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
+                  <b className="block text-sm">Table reserved: {bookingSuccess.tableLabel}</b>
+                  <span>
+                    Confirmed for {bookingSuccess.guestName} ({bookingSuccess.partySize} guests) from{' '}
+                    {bookingSuccess.reservedFrom} to {bookingSuccess.reservedTo}.
+                  </span>
+                </div>
+              )}
+              {bookingError && (
+                <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-500">
+                  {bookingError}
+                </p>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-[11px] font-bold">
+                  Your name
+                  <input
+                    required
+                    value={bookingForm.guestName}
+                    onChange={(e) => setBookingForm({ ...bookingForm, guestName: e.target.value })}
+                    placeholder="Full name"
+                    className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Phone number
+                  <input
+                    required
+                    value={bookingForm.phone}
+                    onChange={(e) => setBookingForm({ ...bookingForm, phone: e.target.value })}
+                    placeholder="+91 98..."
+                    className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Party size
+                  <div className="relative mt-1">
+                    <Users size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      required
+                      value={bookingForm.partySize}
+                      onChange={(e) => setBookingForm({ ...bookingForm, partySize: e.target.value })}
+                      className="w-full rounded-xl border border-current/15 bg-transparent py-2.5 pl-8 pr-3 text-xs font-normal"
+                    />
+                  </div>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-[11px] font-bold">
+                    From
+                    <input
+                      type="time"
+                      required
+                      value={bookingForm.reservedFrom}
+                      onChange={(e) => setBookingForm({ ...bookingForm, reservedFrom: e.target.value })}
+                      className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-2.5 py-2.5 text-xs font-normal"
+                    />
+                  </label>
+                  <label className="block text-[11px] font-bold">
+                    To (optional)
+                    <input
+                      type="time"
+                      value={bookingForm.reservedTo}
+                      onChange={(e) => setBookingForm({ ...bookingForm, reservedTo: e.target.value })}
+                      className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-2.5 py-2.5 text-xs font-normal"
+                    />
+                  </label>
+                </div>
+              </div>
+              <label className="block text-[11px] font-bold">
+                Special requests (optional)
+                <input
+                  value={bookingForm.notes}
+                  onChange={(e) => setBookingForm({ ...bookingForm, notes: e.target.value })}
+                  placeholder="Window seat, birthday celebration, high chair…"
+                  className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={bookingBusy}
+                className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-bold shadow-sm disabled:opacity-50 ${theme.accent}`}
+              >
+                <CalendarCheck size={14} />
+                {bookingBusy ? 'Checking availability…' : 'Confirm table booking'}
+              </button>
+            </form>
+          </div>
+        </section>
+      );
+    }
+    if (sectionKey === 'gallery' && website.showGallerySection && website.galleryImages.length > 0) {
+      return (
+        <section key="gallery" id="gallery" className="mx-auto max-w-6xl px-5 py-12">
+          <div className="mb-6 text-center">
+            <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">GALLERY</p>
+            <h2 className="m-0 font-display text-3xl font-extrabold">Inside {restaurant.name}</h2>
+          </div>
+          <div className={`grid gap-4 ${compactPreview ? 'grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+            {website.galleryImages.map((img) => (
+              <figure key={img.id} className={`group m-0 overflow-hidden rounded-2xl border ${theme.cardBg}`}>
+                <img
+                  src={img.url}
+                  alt={img.caption || restaurant.name}
+                  loading="lazy"
+                  className="h-52 w-full object-cover transition duration-300 group-hover:scale-105"
+                />
+                {img.caption && <figcaption className="px-4 py-2.5 text-xs font-semibold opacity-80">{img.caption}</figcaption>}
+              </figure>
+            ))}
+          </div>
+        </section>
+      );
+    }
+    if (sectionKey === 'reviews' && website.showReviewsSection) {
+      return (
+        <section key="reviews" id="reviews" className="mx-auto max-w-6xl px-5 py-12">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.2em] opacity-70">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> VERIFIED GUEST FEEDBACK
+              </p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">
+                What guests are saying {avgRating ? `· ${avgRating} ★` : ''}
+              </h2>
+            </div>
+            {website.googleLink && (
+              <a
+                href={website.googleLink}
+                target="_blank"
+                rel="noreferrer"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-bold ${theme.accent}`}
+              >
+                <Star size={14} /> Review us on Google <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
+          {reviews.length === 0 ? (
+            <p className={`rounded-2xl border p-8 text-center text-sm opacity-70 ${theme.cardBg}`}>
+              Guest reviews submitted from dining tables appear here live.
+            </p>
+          ) : (
+            <div className={`grid gap-4 ${compactPreview ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+              {reviews.map((r, idx) => (
+                <article key={r.id || r._id || idx} className={`rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-amber-500">
+                      {'★'.repeat(r.rating)}{'☆'.repeat(Math.max(0, 5 - r.rating))}
+                    </span>
+                    <small className="text-[10px] opacity-55">
+                      {new Date(r.createdAt).toLocaleDateString()}
+                    </small>
+                  </div>
+                  <p className="mb-0 mt-2 text-xs leading-5 opacity-85">
+                    {r.comment || 'Rated their dining experience!'}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      );
+    }
+    const custom = customMap.get(sectionKey);
+    if (!custom || !custom.enabled || (!custom.title && !custom.body && custom.items.length === 0)) {
+      return null;
+    }
+    if (custom.layout === 'banner') {
+      return (
+        <section key={sectionKey} id={`section-${custom.id}`} className="mx-auto max-w-6xl px-5 py-8">
+          <div className={`flex flex-wrap items-center justify-between gap-6 rounded-2xl border p-6 shadow-sm sm:p-8 ${theme.cardBg}`}>
+            <div className="max-w-2xl">
+              {custom.eyebrow && (
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">{custom.eyebrow}</p>
+              )}
+              <h2 className="m-0 font-display text-2xl font-extrabold">{custom.title}</h2>
+              {custom.body && <p className="mb-0 mt-2 text-xs leading-6 opacity-80 sm:text-sm">{custom.body}</p>}
+            </div>
+            {custom.ctaLabel && custom.ctaUrl && (
+              <a
+                href={custom.ctaUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-bold ${theme.accent}`}
+              >
+                {custom.ctaLabel} <ExternalLink size={13} />
+              </a>
+            )}
+          </div>
+        </section>
+      );
+    }
+    if (custom.layout === 'split') {
+      return (
+        <section key={sectionKey} id={`section-${custom.id}`} className="mx-auto max-w-6xl px-5 py-10">
+          <div className={`grid items-start gap-8 rounded-2xl border p-6 shadow-sm sm:p-8 ${compactPreview ? 'grid-cols-1' : 'md:grid-cols-2'} ${theme.cardBg}`}>
+            <div>
+              {custom.eyebrow && (
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">{custom.eyebrow}</p>
+              )}
+              <h2 className="m-0 font-display text-2xl font-extrabold sm:text-3xl">{custom.title}</h2>
+              {custom.body && <p className="mb-0 mt-3 text-sm leading-7 opacity-80">{custom.body}</p>}
+              {custom.ctaLabel && custom.ctaUrl && (
+                <a
+                  href={custom.ctaUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`mt-5 inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-bold ${theme.accent}`}
+                >
+                  {custom.ctaLabel} <ExternalLink size={13} />
+                </a>
+              )}
+            </div>
+            {custom.items.length > 0 && (
+              <ul className="m-0 list-none space-y-2.5 p-0">
+                {custom.items.map((item, idx) => (
+                  <li key={idx} className="flex items-baseline gap-3 rounded-xl border border-current/10 px-4 py-3 text-xs font-semibold">
+                    <span className="font-mono text-[11px] opacity-45">0{idx + 1}</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      );
+    }
+    return (
+      <section key={sectionKey} id={`section-${custom.id}`} className="mx-auto max-w-6xl px-5 py-10">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            {custom.eyebrow && (
+              <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">{custom.eyebrow}</p>
+            )}
+            <h2 className="m-0 font-display text-2xl font-extrabold sm:text-3xl">{custom.title}</h2>
+            {custom.body && <p className="mb-0 mt-2 max-w-2xl text-xs leading-6 opacity-75">{custom.body}</p>}
+          </div>
+          {custom.ctaLabel && custom.ctaUrl && (
+            <a
+              href={custom.ctaUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold ${theme.accent}`}
+            >
+              {custom.ctaLabel} <ExternalLink size={13} />
+            </a>
+          )}
+        </div>
+        {custom.items.length > 0 && (
+          <div className={`grid gap-4 ${compactPreview ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+            {custom.items.map((item, idx) => (
+              <div key={idx} className={`rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
+                <span className="font-mono text-[10px] font-bold opacity-45">0{idx + 1}</span>
+                <p className="mb-0 mt-1.5 text-xs font-semibold leading-5">{item}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
-    <div className={`min-h-screen ${theme.bg} ${theme.text}`}>
+    <div className={`public-site-theme min-h-screen ${theme.bg} ${theme.text}`}>
       {/* Sticky Header */}
       <header className={`${theme.headerBg} sticky top-0 z-20 border-b border-white/10 backdrop-blur`}>
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
@@ -356,353 +843,7 @@ export function HotelWebsiteView({
         </div>
       </section>
 
-      {/* Highlights Strip */}
-      <section className="mx-auto max-w-6xl px-5 pt-10">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {highlights.map((item, idx) => (
-            <div key={idx} className={`flex items-center gap-3 rounded-xl border px-4 py-3.5 shadow-sm ${theme.cardBg}`}>
-              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-extrabold ${theme.accent}`}>
-                0{idx + 1}
-              </span>
-              <p className="m-0 text-xs font-bold leading-4">{item}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* About */}
-      <section id="about" className="mx-auto max-w-5xl px-5 py-14 text-center">
-        <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">OUR STORY</p>
-        <h2 className="m-0 font-display text-3xl font-extrabold">{website.aboutTitle}</h2>
-        <p className="mx-auto mt-3 max-w-2xl text-sm leading-7 opacity-80">{website.aboutText}</p>
-      </section>
-
-      {/* Interactive Menu */}
-      {website.showMenuSection && (
-        <section id="menu" className="mx-auto max-w-6xl px-5 py-8">
-          <div className="mb-6 text-center">
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">FRESH FROM THE KITCHEN</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">Our Menu</h2>
-          </div>
-
-          {/* Search, Category Tabs & Dietary Quick Filters */}
-          <div className={`mb-8 space-y-3 rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-45" />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search dishes, flavors, or ingredients…"
-                  className="w-full rounded-xl border border-current/15 bg-transparent py-2.5 pl-9 pr-3 text-xs outline-none focus:border-current/40"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {DIETARY_QUICK_FILTERS.map((tag) => {
-                  const active = activeFilters.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleFilter(tag)}
-                      className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
-                        active ? theme.accent : 'border border-current/15 opacity-75 hover:opacity-100'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            {categories.length > 1 && (
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {categories.map((cat) => {
-                  const active = selectedCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                        active ? theme.accent : 'bg-current/5 opacity-75 hover:opacity-100'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {filteredMenuByCategory.length === 0 ? (
-            <div className={`rounded-2xl border p-8 text-center text-sm opacity-70 ${theme.cardBg}`}>
-              {baseMenu.length === 0
-                ? 'Menu items will appear here soon.'
-                : 'No dishes match your search or dietary filters.'}
-            </div>
-          ) : (
-            <div className="space-y-10">
-              {filteredMenuByCategory.map(([cat, items]) => (
-                <div key={cat}>
-                  <div className="mb-4 flex items-center justify-between border-b border-current/10 pb-2">
-                    <h3 className="m-0 font-display text-xl font-bold">{cat}</h3>
-                    <span className="text-[11px] font-semibold opacity-55">{items.length} dishes</span>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {items.map((item) => {
-                      const shownPrice = item.effectivePrice ?? item.price;
-                      return (
-                        <article key={item._id} className={`flex flex-col overflow-hidden rounded-2xl border p-4 shadow-sm transition hover:shadow-md ${theme.cardBg}`}>
-                          {item.imageUrl && (
-                            <img
-                              src={item.imageUrl}
-                              alt={item.name}
-                              loading="lazy"
-                              className="mb-3 h-44 w-full rounded-xl object-cover"
-                            />
-                          )}
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h4 className="m-0 text-sm font-bold">{item.name}</h4>
-                              {item.description && (
-                                <p className="mb-0 mt-1 text-xs leading-relaxed opacity-70">{item.description}</p>
-                              )}
-                            </div>
-                            <div className="shrink-0 text-right">
-                              <b className="block text-sm">{inr(shownPrice)}</b>
-                              {item.isHappyHour && shownPrice < item.price && (
-                                <small className="text-[10px] line-through opacity-50">{inr(item.price)}</small>
-                              )}
-                            </div>
-                          </div>
-                          {(item.dietary?.length > 0 || item.isCombo || item.portion || item.isHappyHour) && (
-                            <div className="mt-auto flex flex-wrap gap-1 pt-3">
-                              {item.isHappyHour && (
-                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${theme.accent}`}>
-                                  Happy Hour
-                                </span>
-                              )}
-                              {item.isCombo && (
-                                <span className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold">
-                                  Combo
-                                </span>
-                              )}
-                              {item.portion && (
-                                <span className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold">
-                                  {item.portion}
-                                </span>
-                              )}
-                              {item.dietary?.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="rounded-full bg-current/10 px-2 py-0.5 text-[10px] font-semibold"
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Online Table Pre-Booking */}
-      {showBooking && (
-        <section id="reserve" className="mx-auto max-w-6xl px-5 py-12">
-          <div className={`grid gap-6 overflow-hidden rounded-3xl border p-6 shadow-sm md:grid-cols-5 sm:p-8 ${theme.cardBg}`}>
-            <div className="space-y-4 md:col-span-2">
-              <p className="m-0 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">RESERVATIONS</p>
-              <h2 className="m-0 font-display text-3xl font-extrabold">Book your table</h2>
-              <p className="m-0 text-xs leading-6 opacity-75">
-                Reserve a table ahead of time. Your booking goes straight to our host desk and reserves an open table for your chosen slot.
-              </p>
-              <div className="space-y-2 pt-2 text-xs opacity-85">
-                {website.footerHours && (
-                  <p className="m-0 flex items-center gap-2"><Clock size={14} /> {website.footerHours}</p>
-                )}
-                {website.footerPhone && (
-                  <p className="m-0 flex items-center gap-2"><Phone size={14} /> {website.footerPhone}</p>
-                )}
-                {website.footerAddress && (
-                  <p className="m-0 flex items-center gap-2"><MapPin size={14} /> {website.footerAddress}</p>
-                )}
-              </div>
-            </div>
-            <form onSubmit={(e) => void submitBooking(e)} className="space-y-3 md:col-span-3">
-              {bookingSuccess && (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
-                  <b className="block text-sm">Table reserved: {bookingSuccess.tableLabel}</b>
-                  <span>
-                    Confirmed for {bookingSuccess.guestName} ({bookingSuccess.partySize} guests) from{' '}
-                    {bookingSuccess.reservedFrom} to {bookingSuccess.reservedTo}.
-                  </span>
-                </div>
-              )}
-              {bookingError && (
-                <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-500">
-                  {bookingError}
-                </p>
-              )}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-[11px] font-bold">
-                  Your name
-                  <input
-                    required
-                    value={bookingForm.guestName}
-                    onChange={(e) => setBookingForm({ ...bookingForm, guestName: e.target.value })}
-                    placeholder="Full name"
-                    className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
-                  />
-                </label>
-                <label className="block text-[11px] font-bold">
-                  Phone number
-                  <input
-                    required
-                    value={bookingForm.phone}
-                    onChange={(e) => setBookingForm({ ...bookingForm, phone: e.target.value })}
-                    placeholder="+91 98..."
-                    className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
-                  />
-                </label>
-                <label className="block text-[11px] font-bold">
-                  Party size
-                  <div className="relative mt-1">
-                    <Users size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      required
-                      value={bookingForm.partySize}
-                      onChange={(e) => setBookingForm({ ...bookingForm, partySize: e.target.value })}
-                      className="w-full rounded-xl border border-current/15 bg-transparent py-2.5 pl-8 pr-3 text-xs font-normal"
-                    />
-                  </div>
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block text-[11px] font-bold">
-                    From
-                    <input
-                      type="time"
-                      required
-                      value={bookingForm.reservedFrom}
-                      onChange={(e) => setBookingForm({ ...bookingForm, reservedFrom: e.target.value })}
-                      className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-2.5 py-2.5 text-xs font-normal"
-                    />
-                  </label>
-                  <label className="block text-[11px] font-bold">
-                    To (optional)
-                    <input
-                      type="time"
-                      value={bookingForm.reservedTo}
-                      onChange={(e) => setBookingForm({ ...bookingForm, reservedTo: e.target.value })}
-                      className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-2.5 py-2.5 text-xs font-normal"
-                    />
-                  </label>
-                </div>
-              </div>
-              <label className="block text-[11px] font-bold">
-                Special requests (optional)
-                <input
-                  value={bookingForm.notes}
-                  onChange={(e) => setBookingForm({ ...bookingForm, notes: e.target.value })}
-                  placeholder="Window seat, birthday celebration, high chair…"
-                  className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-3 py-2.5 text-xs font-normal"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={bookingBusy}
-                className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-bold shadow-sm disabled:opacity-50 ${theme.accent}`}
-              >
-                <CalendarCheck size={14} />
-                {bookingBusy ? 'Checking availability…' : 'Confirm table booking'}
-              </button>
-            </form>
-          </div>
-        </section>
-      )}
-
-      {/* Gallery */}
-      {website.showGallerySection && website.galleryImages.length > 0 && (
-        <section id="gallery" className="mx-auto max-w-6xl px-5 py-12">
-          <div className="mb-6 text-center">
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-[.2em] opacity-60">GALLERY</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">Inside {restaurant.name}</h2>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {website.galleryImages.map((img) => (
-              <figure key={img.id} className={`group m-0 overflow-hidden rounded-2xl border ${theme.cardBg}`}>
-                <img
-                  src={img.url}
-                  alt={img.caption || restaurant.name}
-                  loading="lazy"
-                  className="h-52 w-full object-cover transition duration-300 group-hover:scale-105"
-                />
-                {img.caption && <figcaption className="px-4 py-2.5 text-xs font-semibold opacity-80">{img.caption}</figcaption>}
-              </figure>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Real-time Guest Reviews (Zero PII) */}
-      {website.showReviewsSection && (
-        <section id="reviews" className="mx-auto max-w-6xl px-5 py-12">
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.2em] opacity-70">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> VERIFIED GUEST FEEDBACK
-              </p>
-              <h2 className="m-0 font-display text-3xl font-extrabold">
-                What guests are saying {avgRating ? `· ${avgRating} ★` : ''}
-              </h2>
-            </div>
-            {website.googleLink && (
-              <a
-                href={website.googleLink}
-                target="_blank"
-                rel="noreferrer"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-bold ${theme.accent}`}
-              >
-                <Star size={14} /> Review us on Google <ExternalLink size={12} />
-              </a>
-            )}
-          </div>
-          {reviews.length === 0 ? (
-            <p className={`rounded-2xl border p-8 text-center text-sm opacity-70 ${theme.cardBg}`}>
-              Guest reviews submitted from dining tables appear here live.
-            </p>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {reviews.map((r, idx) => (
-                <article key={r.id || r._id || idx} className={`rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-amber-500">
-                      {'★'.repeat(r.rating)}{'☆'.repeat(Math.max(0, 5 - r.rating))}
-                    </span>
-                    <small className="text-[10px] opacity-55">
-                      {new Date(r.createdAt).toLocaleDateString()}
-                    </small>
-                  </div>
-                  <p className="mb-0 mt-2 text-xs leading-5 opacity-85">
-                    {r.comment || 'Rated their dining experience!'}
-                  </p>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {resolvedOrder.map((key) => renderSection(key))}
 
       {/* Footer */}
       <footer className={`${theme.headerBg} mt-10 border-t border-white/10`}>
