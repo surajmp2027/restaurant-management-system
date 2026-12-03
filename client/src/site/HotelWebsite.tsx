@@ -21,6 +21,7 @@ import {
   CopyButton,
   FloatingContactButton,
   PageLoader,
+  Reveal,
   ScrollProgressBar,
   SkipToContentLink,
 } from '../components/SiteUtilities';
@@ -905,7 +906,11 @@ export function HotelWebsiteView({
         </div>
       </section>
 
-      {resolvedOrder.map((key) => renderSection(key))}
+      {resolvedOrder.map((key) => {
+        const node = renderSection(key);
+        if (!node) return null;
+        return previewMode ? node : <Reveal key={key}>{node}</Reveal>;
+      })}
 
       {/* Footer */}
       <footer className={`${theme.headerBg} mt-10 border-t border-white/10`}>

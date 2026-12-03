@@ -23,6 +23,7 @@ import { apiFetch } from '../api';
 import {
   BackToTopButton,
   FloatingContactButton,
+  Reveal,
   ScrollProgressBar,
   SkipToContentLink,
 } from '../components/SiteUtilities';
@@ -296,492 +297,550 @@ export default function LandingPage() {
       </header>
       <main id="main-content">
 
-      {/* 2. Hero Section */}
-      <section id="top" className="bg-[#173026] text-white">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-12 lg:py-24">
-          <div className="lg:col-span-7">
-            <p className="mb-3 text-[11px] font-bold uppercase tracking-[.22em] text-[#c59d5f]">
-              HOSPITALITY OPERATIONS PLATFORM
-            </p>
-            <h1 className="m-0 font-display text-4xl font-extrabold tracking-tight sm:text-5xl">
-              QR table ordering, live kitchen display, and your hotel website in one workspace.
-            </h1>
-            <p className="mt-4 max-w-xl text-sm leading-6 text-white/80 sm:text-base">
-              Run your dining floor, kitchen stations, recipe inventory, split billing, and online table reservations from a single real-time system built for modern restaurants.
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              <a
-                href="#trial"
-                className="inline-flex items-center gap-2 rounded-lg bg-[#c59d5f] px-5 py-3 text-xs font-extrabold text-[#173026] hover:opacity-95"
-              >
-                Start 30-day free trial <ArrowRight size={14} />
-              </a>
-              <a
-                href="#how-it-works"
-                className="inline-flex items-center gap-2 rounded-lg border border-white/25 px-5 py-3 text-xs font-bold text-white hover:bg-white/10"
-              >
-                See how it works
-              </a>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5">
-            <div className="rounded-2xl border border-white/15 bg-[#10231b] p-5 shadow-2xl">
-              <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-                <div>
-                  <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-[#c59d5f]">LIVE WORKSPACE</p>
-                  <b className="text-sm text-white">Real-time Restaurant Sync</b>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#285d50]/50 px-2.5 py-1 text-[10px] font-bold text-[#a7f3d0]">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34d399]" /> Live
-                </span>
-              </div>
-              <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-[11px] font-bold">
-                {(
-                  [
-                    ['floor', 'Floor & QR'],
-                    ['kitchen', 'Kitchen Pass'],
-                    ['website', 'Hotel Site'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setHeroTab(id)}
-                    className={`rounded-lg py-1.5 transition ${
-                      heroTab === id ? 'bg-[#c59d5f] text-[#173026]' : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {heroTab === 'floor' && (
-                <>
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-white">14/18</b>
-                      <span className="text-[10px] text-white/65">Tables seated</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#c59d5f]">2</b>
-                      <span className="text-[10px] text-white/65">Staff alerts</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#86efac]">4.8★</b>
-                      <span className="text-[10px] text-white/65">Guest rating</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 space-y-2 text-xs">
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Table 4 · QR Order #1042</span>
-                      <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">Assigned: Ravi</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Table 7 · Cash Settlement</span>
-                      <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">₹1,480</span>
-                    </div>
-                  </div>
-                </>
-              )}
-              {heroTab === 'kitchen' && (
-                <>
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-white">6</b>
-                      <span className="text-[10px] text-white/65">Open tickets</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#86efac]">9 min</b>
-                      <span className="text-[10px] text-white/65">Avg prep</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#c59d5f]">Auto</b>
-                      <span className="text-[10px] text-white/65">Stock deduct</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 space-y-2 text-xs">
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Hot Line · 2× Masala Dosa</span>
-                      <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">6m elapsed</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Grill · 1× Paneer Tikka</span>
-                      <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">Ready to pass</span>
-                    </div>
-                  </div>
-                </>
-              )}
-              {heroTab === 'website' && (
-                <>
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-white">0%</b>
-                      <span className="text-[10px] text-white/65">Booking fee</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#c59d5f]">4</b>
-                      <span className="text-[10px] text-white/65">Themes</span>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                      <b className="block font-display text-xl tabular-nums text-[#86efac]">Live</b>
-                      <span className="text-[10px] text-white/65">Menu sync</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 space-y-2 text-xs">
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Website Booking · 4 guests · 20:00</span>
-                      <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">Table 7 held</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                      <span className="text-white/85">Verified Review · 5 ★</span>
-                      <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">Published</span>
-                    </div>
-                  </div>
-                </>
-              )}
-              <p className="mb-0 mt-3 flex items-center gap-1.5 text-[10px] text-white/55">
-                <ShieldCheck size={12} className="text-[#86efac]" />
-                Encrypted sessions · Tenant-isolated · Built for busy service
+        {/* 2. Hero Section */}
+        <section id="top" className="relative overflow-hidden bg-[#11241c] text-white">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-30"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle at 80% 20%, rgba(197, 157, 95, 0.32), transparent 45%), radial-gradient(circle at 15% 80%, rgba(40, 93, 80, 0.55), transparent 50%)',
+            }}
+          />
+          <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-12 lg:py-24">
+            <div className="lg:col-span-7">
+              <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#c59d5f]/40 bg-[#c59d5f]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[.2em] text-[#c59d5f]">
+                HOSPITALITY OPERATIONS PLATFORM
               </p>
+              <h1 className="m-0 font-display text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-[52px] lg:leading-[1.08]">
+                QR table ordering, live kitchen display, and your hotel website in one workspace.
+              </h1>
+              <p className="mt-4 max-w-xl text-sm leading-6 text-white/80 sm:text-base">
+                Run your dining floor, kitchen stations, barcode &amp; bill inventory, split billing, and online table reservations from a single real-time system built for modern restaurants.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <a
+                  href="#trial"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#c59d5f] px-5 py-3 text-xs font-extrabold text-[#173026] transition duration-200 hover:-translate-y-0.5 hover:opacity-95"
+                >
+                  Start 30-day free trial <ArrowRight size={14} />
+                </a>
+                <a
+                  href="#how-it-works"
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/25 px-5 py-3 text-xs font-bold text-white transition duration-200 hover:bg-white/10"
+                >
+                  See how it works
+                </a>
+              </div>
+              <div className="mt-8 grid max-w-lg grid-cols-3 gap-4 border-t border-white/10 pt-5 text-xs">
+                <div>
+                  <b className="block font-display text-xl font-extrabold tabular-nums text-[#c59d5f]">0%</b>
+                  <span className="text-[11px] text-white/65">Booking commission</span>
+                </div>
+                <div>
+                  <b className="block font-display text-xl font-extrabold tabular-nums text-white">&lt;5s</b>
+                  <span className="text-[11px] text-white/65">QR menu load</span>
+                </div>
+                <div>
+                  <b className="block font-display text-xl font-extrabold tabular-nums text-[#86efac]">30 days</b>
+                  <span className="text-[11px] text-white/65">Free full trial</span>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* 3. Trust Bar */}
-      <section className="border-b border-ink/10 bg-white">
-        <div className="mx-auto grid max-w-6xl divide-y divide-ink/10 px-5 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          {[
-            ['Zero guest app install', 'Instant browser QR ordering'],
-            ['Real-time Socket.IO sync', 'Floor, kitchen & billing connected'],
-            ['30-day free trial', 'Full workspace setup included'],
-            ['Tenant-isolated data', 'Strict per-hotel access control'],
-          ].map(([title, sub]) => (
-            <div key={title} className="py-4 lg:px-5 lg:first:pl-0 lg:last:pr-0">
-              <b className="block text-xs font-extrabold text-ink">{title}</b>
-              <span className="text-[11px] text-ink/60">{sub}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 4. Problem Statement */}
-      <section className="mx-auto max-w-6xl px-5 py-16">
-        <div className="mb-8 max-w-2xl">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">THE PROBLEM</p>
-          <h2 className="m-0 font-display text-3xl font-extrabold">Why disconnected restaurant tools slow down service</h2>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {PROBLEMS.map((p, idx) => (
-            <article key={p.title} className="rounded-xl border border-ink/10 bg-white p-5 transition hover:border-moss/30">
-              <span className="font-mono text-xs font-bold text-moss/70">0{idx + 1}</span>
-              <h3 className="mb-1.5 mt-2 text-sm font-bold">{p.title}</h3>
-              <p className="m-0 text-xs leading-5 text-ink/70">{p.body}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* 5. Solution */}
-      <section className="border-y border-ink/10 bg-white py-16">
-        <div className="mx-auto grid max-w-6xl items-center gap-8 px-5 lg:grid-cols-2">
-          <div>
-            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">THE SOLUTION</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">One live system from website booking to final receipt</h2>
-            <p className="mt-3 text-sm leading-6 text-ink/75">
-              Instead of stitching together separate QR menus, kitchen printers, spreadsheets, and an external website builder, Suraj Labs runs every touchpoint off one source of truth.
-            </p>
-            <ul className="mt-5 space-y-2.5 p-0 text-xs font-semibold text-ink/85">
-              {[
-                'Website table bookings flow straight into your host waitlist',
-                'Guest QR orders route to kitchen stations and deduct recipe stock',
-                'Waiters receive calls and cash alerts only for their assigned tables',
-                'Verified table ratings publish live to your hotel website after moderation',
-              ].map((line) => (
-                <li key={line} className="flex items-center gap-2.5 list-none">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-leaf text-moss">
-                    <Check size={12} />
+            <div className="lg:col-span-5">
+              <div className="animate-float-slow rounded-2xl border border-white/15 bg-[#10231b] p-5 shadow-2xl">
+                <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+                  <div>
+                    <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-[#c59d5f]">LIVE WORKSPACE</p>
+                    <b className="text-sm text-white">Real-time Restaurant Sync</b>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#285d50]/50 px-2.5 py-1 text-[10px] font-bold text-[#a7f3d0]">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34d399]" /> Live
                   </span>
-                  {line}
-                </li>
-              ))}
-            </ul>
+                </div>
+                <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-[11px] font-bold">
+                  {(
+                    [
+                      ['floor', 'Floor & QR'],
+                      ['kitchen', 'Kitchen Pass'],
+                      ['website', 'Hotel Site'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setHeroTab(id)}
+                      className={`rounded-lg py-1.5 transition ${heroTab === id ? 'bg-[#c59d5f] text-[#173026]' : 'text-white/70 hover:text-white'
+                        }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {heroTab === 'floor' && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-white">14/18</b>
+                        <span className="text-[10px] text-white/65">Tables seated</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#c59d5f]">2</b>
+                        <span className="text-[10px] text-white/65">Staff alerts</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#86efac]">4.8★</b>
+                        <span className="text-[10px] text-white/65">Guest rating</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Table 4 · QR Order #1042</span>
+                        <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">Assigned: Ravi</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Table 7 · Cash Settlement</span>
+                        <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">₹1,480</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+                {heroTab === 'kitchen' && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-white">6</b>
+                        <span className="text-[10px] text-white/65">Open tickets</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#86efac]">9 min</b>
+                        <span className="text-[10px] text-white/65">Avg prep</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#c59d5f]">Auto</b>
+                        <span className="text-[10px] text-white/65">Stock deduct</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Hot Line · 2× Masala Dosa</span>
+                        <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">6m elapsed</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Grill · 1× Paneer Tikka</span>
+                        <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">Ready to pass</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+                {heroTab === 'website' && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-white">0%</b>
+                        <span className="text-[10px] text-white/65">Booking fee</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#c59d5f]">4</b>
+                        <span className="text-[10px] text-white/65">Themes</span>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                        <b className="block font-display text-xl tabular-nums text-[#86efac]">Live</b>
+                        <span className="text-[10px] text-white/65">Menu sync</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Website Booking · 4 guests · 20:00</span>
+                        <span className="rounded bg-[#285d50] px-2 py-0.5 text-[10px] font-bold text-white">Table 7 held</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                        <span className="text-white/85">Verified Review · 5 ★</span>
+                        <span className="rounded bg-[#c59d5f] px-2 py-0.5 text-[10px] font-bold text-[#173026]">Published</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+                <p className="mb-0 mt-3 flex items-center gap-1.5 text-[10px] text-white/55">
+                  <ShieldCheck size={12} className="text-[#86efac]" />
+                  Encrypted sessions · Tenant-isolated · Built for busy service
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+        </section>
+
+        {/* 3. Trust Bar & Smooth Marquee */}
+        <section className="border-b border-ink/10 bg-white">
+          <div className="mx-auto grid max-w-6xl divide-y divide-ink/10 px-5 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
             {[
-              { icon: Smartphone, title: 'Guest QR App', desc: 'Scan, browse dietary tags, customize dishes, & pay.' },
-              { icon: ChefHat, title: 'Kitchen Pass', desc: 'Station queues, prep timers, & printable KOTs.' },
-              { icon: BarChart3, title: 'Owner Reports', desc: 'Revenue, food-cost margins, & Excel/PDF exports.' },
-              { icon: CalendarCheck, title: 'Hotel Website', desc: 'Custom themes, reorderable sections, & table booking.' },
-            ].map(({ icon: Icon, title, desc }) => (
-              <div key={title} className="rounded-xl border border-ink/10 bg-paper p-4 transition hover:border-moss/30">
-                <Icon size={18} className="text-moss" />
-                <b className="mt-2.5 block text-sm">{title}</b>
-                <p className="mb-0 mt-1 text-xs leading-5 text-ink/70">{desc}</p>
+              ['Zero guest app install', 'Instant browser QR ordering'],
+              ['Real-time Socket.IO sync', 'Floor, kitchen & billing connected'],
+              ['30-day free trial', 'Full workspace setup included'],
+              ['Tenant-isolated data', 'Strict per-hotel access control'],
+            ].map(([title, sub]) => (
+              <div key={title} className="py-4 lg:px-5 lg:first:pl-0 lg:last:pr-0">
+                <b className="block text-xs font-extrabold text-ink">{title}</b>
+                <span className="text-[11px] text-ink/60">{sub}</span>
               </div>
             ))}
           </div>
-        </div>
-      </section>
+          <div className="overflow-hidden border-t border-ink/10 bg-paper py-2.5">
+            <div className="animate-marquee gap-6 text-[11px] font-semibold text-ink/70">
+              {[
+                'QR Table Ordering',
+                '2D & 3D Floor Map',
+                'Station Kitchen Display',
+                'Barcode & Bill Scan Inventory',
+                'Recipe Food-Costing',
+                'Split UPI & Cash Billing',
+                'Custom Hotel Website',
+                'Direct Table Pre-Booking',
+                'QR Table Ordering',
+                '2D & 3D Floor Map',
+                'Station Kitchen Display',
+                'Barcode & Bill Scan Inventory',
+                'Recipe Food-Costing',
+                'Split UPI & Cash Billing',
+                'Custom Hotel Website',
+                'Direct Table Pre-Booking',
+              ].map((label, idx) => (
+                <span key={idx} className="inline-flex items-center gap-2 whitespace-nowrap px-3">
+                  <span className="h-1.5 w-1.5 rounded-full bg-moss" />
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
 
-      {/* 6. Product & Features */}
-      <section id="features" className="mx-auto max-w-6xl px-5 py-16">
-        <div className="mb-8 max-w-2xl">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">PRODUCT &amp; FEATURES</p>
-          <h2 className="m-0 font-display text-3xl font-extrabold">Everything your floor, kitchen, and front desk need</h2>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map(({ icon: Icon, title, body }) => (
-            <article key={title} className="rounded-xl border border-ink/10 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-moss/35 hover:shadow-panel">
-              <span className="grid h-9 w-9 place-items-center rounded-lg bg-leaf text-moss">
-                <Icon size={18} />
-              </span>
-              <h3 className="mb-1.5 mt-3 text-sm font-bold">{title}</h3>
-              <p className="m-0 text-xs leading-5 text-ink/70">{body}</p>
-            </article>
-          ))}
-        </div>
-      </section>
+        {/* 4. Problem Statement */}
+        <section className="mx-auto max-w-6xl px-5 py-16">
+          <Reveal>
+            <div className="mb-8 max-w-2xl">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">THE PROBLEM</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Why disconnected restaurant tools slow down service</h2>
+            </div>
+          </Reveal>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {PROBLEMS.map((p, idx) => (
+              <Reveal key={p.title} delayMs={idx * 70}>
+                <article className="h-full rounded-xl border border-ink/10 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-moss/30 hover:shadow-panel">
+                  <span className="font-mono text-xs font-bold text-moss/70">0{idx + 1}</span>
+                  <h3 className="mb-1.5 mt-2 text-sm font-bold">{p.title}</h3>
+                  <p className="m-0 text-xs leading-5 text-ink/70">{p.body}</p>
+                </article>
+              </Reveal>
+            ))}
+          </div>
+        </section>
 
-      {/* 7. How It Works */}
-      <section id="how-it-works" className="border-y border-ink/10 bg-white py-16">
-        <div className="mx-auto max-w-6xl px-5">
+        {/* 5. Solution */}
+        <section className="border-y border-ink/10 bg-white py-16">
+          <div className="mx-auto grid max-w-6xl items-center gap-8 px-5 lg:grid-cols-2">
+            <div>
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">THE SOLUTION</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">One live system from website booking to final receipt</h2>
+              <p className="mt-3 text-sm leading-6 text-ink/75">
+                Instead of stitching together separate QR menus, kitchen printers, spreadsheets, and an external website builder, Suraj Labs runs every touchpoint off one source of truth.
+              </p>
+              <ul className="mt-5 space-y-2.5 p-0 text-xs font-semibold text-ink/85">
+                {[
+                  'Website table bookings flow straight into your host waitlist',
+                  'Guest QR orders route to kitchen stations and deduct recipe stock',
+                  'Waiters receive calls and cash alerts only for their assigned tables',
+                  'Verified table ratings publish live to your hotel website after moderation',
+                ].map((line) => (
+                  <li key={line} className="flex items-center gap-2.5 list-none">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-leaf text-moss">
+                      <Check size={12} />
+                    </span>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[
+                { icon: Smartphone, title: 'Guest QR App', desc: 'Scan, browse dietary tags, customize dishes, & pay.' },
+                { icon: ChefHat, title: 'Kitchen Pass', desc: 'Station queues, prep timers, & printable KOTs.' },
+                { icon: BarChart3, title: 'Owner Reports', desc: 'Revenue, food-cost margins, & Excel/PDF exports.' },
+                { icon: CalendarCheck, title: 'Hotel Website', desc: 'Custom themes, reorderable sections, & table booking.' },
+              ].map(({ icon: Icon, title, desc }) => (
+                <div key={title} className="rounded-xl border border-ink/10 bg-paper p-4 transition hover:border-moss/30">
+                  <Icon size={18} className="text-moss" />
+                  <b className="mt-2.5 block text-sm">{title}</b>
+                  <p className="mb-0 mt-1 text-xs leading-5 text-ink/70">{desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 6. Product & Features */}
+        <section id="features" className="mx-auto max-w-6xl px-5 py-16">
+          <Reveal>
+            <div className="mb-8 max-w-2xl">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">PRODUCT &amp; FEATURES</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Everything your floor, kitchen, and front desk need</h2>
+            </div>
+          </Reveal>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map(({ icon: Icon, title, body }, idx) => (
+              <Reveal key={title} delayMs={idx * 60}>
+                <article className="h-full rounded-xl border border-ink/10 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-moss/35 hover:shadow-panel">
+                  <span className="grid h-9 w-9 place-items-center rounded-lg bg-leaf text-moss">
+                    <Icon size={18} />
+                  </span>
+                  <h3 className="mb-1.5 mt-3 text-sm font-bold">{title}</h3>
+                  <p className="m-0 text-xs leading-5 text-ink/70">{body}</p>
+                </article>
+              </Reveal>
+            ))}
+          </div>
+        </section>
+
+        {/* 7. How It Works */}
+        <section id="how-it-works" className="border-y border-ink/10 bg-white py-16">
+          <div className="mx-auto max-w-6xl px-5">
+            <div className="mb-8 max-w-2xl">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">HOW IT WORKS</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">From onboarding to live service in four steps</h2>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {STEPS.map((s) => (
+                <div key={s.num} className="rounded-xl border border-ink/10 bg-paper p-5">
+                  <span className="font-mono text-xs font-bold text-moss">{s.num}</span>
+                  <h3 className="mb-1.5 mt-2 text-sm font-bold">{s.title}</h3>
+                  <p className="m-0 text-xs leading-5 text-ink/70">{s.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 8. Benefits */}
+        <section className="mx-auto max-w-6xl px-5 py-16">
           <div className="mb-8 max-w-2xl">
-            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">HOW IT WORKS</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">From onboarding to live service in four steps</h2>
+            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">BENEFITS</p>
+            <h2 className="m-0 font-display text-3xl font-extrabold">Built for faster turns and cleaner margins</h2>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {STEPS.map((s) => (
-              <div key={s.num} className="rounded-xl border border-ink/10 bg-paper p-5">
-                <span className="font-mono text-xs font-bold text-moss">{s.num}</span>
-                <h3 className="mb-1.5 mt-2 text-sm font-bold">{s.title}</h3>
-                <p className="m-0 text-xs leading-5 text-ink/70">{s.body}</p>
+            {BENEFITS.map((b) => (
+              <div key={b.label} className="rounded-xl border border-ink/10 bg-white p-5">
+                <b className="font-display text-2xl font-extrabold tabular-nums text-moss">{b.metric}</b>
+                <p className="mb-1 mt-1 text-xs font-bold">{b.label}</p>
+                <p className="m-0 text-xs leading-5 text-ink/70">{b.detail}</p>
               </div>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* 8. Benefits */}
-      <section className="mx-auto max-w-6xl px-5 py-16">
-        <div className="mb-8 max-w-2xl">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">BENEFITS</p>
-          <h2 className="m-0 font-display text-3xl font-extrabold">Built for faster turns and cleaner margins</h2>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {BENEFITS.map((b) => (
-            <div key={b.label} className="rounded-xl border border-ink/10 bg-white p-5">
-              <b className="font-display text-2xl font-extrabold tabular-nums text-moss">{b.metric}</b>
-              <p className="mb-1 mt-1 text-xs font-bold">{b.label}</p>
-              <p className="m-0 text-xs leading-5 text-ink/70">{b.detail}</p>
+        {/* 9. Case Studies */}
+        <section id="case-studies" className="border-y border-ink/10 bg-white py-16">
+          <div className="mx-auto max-w-6xl px-5">
+            <div className="mb-8 max-w-2xl">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">CASE STUDIES</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Tailored for every hospitality format</h2>
             </div>
-          ))}
-        </div>
-      </section>
+            <div className="grid gap-4 md:grid-cols-3">
+              {CASE_STUDIES.map((cs) => (
+                <article key={cs.type} className="rounded-xl border border-ink/10 bg-paper p-5">
+                  <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-moss">{cs.type}</p>
+                  <h3 className="mb-2 mt-1.5 text-base font-bold">{cs.venue}</h3>
+                  <p className="m-0 text-xs leading-5 text-ink/75">{cs.summary}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
 
-      {/* 9. Case Studies */}
-      <section id="case-studies" className="border-y border-ink/10 bg-white py-16">
-        <div className="mx-auto max-w-6xl px-5">
+        {/* 10. Testimonials */}
+        <section className="mx-auto max-w-6xl px-5 py-16">
           <div className="mb-8 max-w-2xl">
-            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">CASE STUDIES</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">Tailored for every hospitality format</h2>
+            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">TESTIMONIALS</p>
+            <h2 className="m-0 font-display text-3xl font-extrabold">Trusted by busy dining teams</h2>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
-            {CASE_STUDIES.map((cs) => (
-              <article key={cs.type} className="rounded-xl border border-ink/10 bg-paper p-5">
-                <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-moss">{cs.type}</p>
-                <h3 className="mb-2 mt-1.5 text-base font-bold">{cs.venue}</h3>
-                <p className="m-0 text-xs leading-5 text-ink/75">{cs.summary}</p>
-              </article>
+            {TESTIMONIALS.map((t) => (
+              <blockquote key={t.author} className="m-0 flex flex-col justify-between rounded-xl border border-ink/10 bg-white p-5">
+                <p className="m-0 text-xs leading-6 text-ink/85">“{t.quote}”</p>
+                <footer className="mt-4 border-t border-ink/10 pt-3">
+                  <b className="block text-xs">{t.author}</b>
+                  <span className="text-[11px] text-ink/60">{t.role}</span>
+                </footer>
+              </blockquote>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* 10. Testimonials */}
-      <section className="mx-auto max-w-6xl px-5 py-16">
-        <div className="mb-8 max-w-2xl">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">TESTIMONIALS</p>
-          <h2 className="m-0 font-display text-3xl font-extrabold">Trusted by busy dining teams</h2>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {TESTIMONIALS.map((t) => (
-            <blockquote key={t.author} className="m-0 flex flex-col justify-between rounded-xl border border-ink/10 bg-white p-5">
-              <p className="m-0 text-xs leading-6 text-ink/85">“{t.quote}”</p>
-              <footer className="mt-4 border-t border-ink/10 pt-3">
-                <b className="block text-xs">{t.author}</b>
-                <span className="text-[11px] text-ink/60">{t.role}</span>
-              </footer>
-            </blockquote>
-          ))}
-        </div>
-      </section>
-
-      {/* 11. FAQs */}
-      <section id="faqs" className="border-y border-ink/10 bg-white py-16">
-        <div className="mx-auto max-w-4xl px-5">
-          <div className="mb-6 text-center">
-            <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">FAQS</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">Common questions</h2>
-            <div className="relative mx-auto mt-4 max-w-sm">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/45" />
-              <input
-                value={faqQuery}
-                onChange={(e) => setFaqQuery(e.target.value)}
-                placeholder="Search questions…"
-                className="w-full rounded-lg border border-ink/15 bg-paper py-2 pl-9 pr-3 text-xs"
-              />
-            </div>
-          </div>
-          <div className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-paper">
-            {filteredFaqs.map((faq, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div key={faq.q} className="p-4 sm:px-6">
-                  <button
-                    type="button"
-                    onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex w-full items-center justify-between gap-4 text-left text-sm font-bold text-ink"
-                  >
-                    <span>{faq.q}</span>
-                    <ChevronDown size={16} className={`shrink-0 transition ${isOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  {isOpen && <p className="mb-0 mt-2.5 text-xs leading-6 text-ink/75">{faq.a}</p>}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 12. Final CTA (Feeds into Platform Control Room) */}
-      <section id="trial" className="mx-auto max-w-6xl px-5 py-16">
-        <div className="grid gap-8 rounded-2xl bg-[#173026] p-6 text-white sm:p-10 lg:grid-cols-5">
-          <div className="space-y-4 lg:col-span-2">
-            <p className="m-0 text-[11px] font-bold uppercase tracking-[.18em] text-[#c59d5f]">START YOUR TRIAL</p>
-            <h2 className="m-0 font-display text-3xl font-extrabold">Launch your restaurant workspace</h2>
-            <p className="m-0 text-xs leading-6 text-white/80">
-              Submit your restaurant details below. Our platform team receives your request immediately and provisions your workspace with a 30-day free trial.
-            </p>
-            <div className="flex items-center gap-2 pt-2 text-xs text-white/80">
-              <ShieldCheck size={16} className="text-[#c59d5f]" />
-              <span>No credit card required to start.</span>
-            </div>
-          </div>
-          <form onSubmit={(e) => void submitLead(e)} className="space-y-3 rounded-xl bg-white p-5 text-ink lg:col-span-3">
-            {submitted && (
-              <div role="status" className="rounded-lg border border-moss/30 bg-leaf p-3.5 text-xs">
-                <b className="block text-sm text-ink">Trial request received</b>
-                <span className="text-ink/80">We will provision your workspace and send login credentials shortly.</span>
+        {/* 11. FAQs */}
+        <section id="faqs" className="border-y border-ink/10 bg-white py-16">
+          <div className="mx-auto max-w-4xl px-5">
+            <div className="mb-6 text-center">
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">FAQS</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Common questions</h2>
+              <div className="relative mx-auto mt-4 max-w-sm">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/45" />
+                <input
+                  value={faqQuery}
+                  onChange={(e) => setFaqQuery(e.target.value)}
+                  placeholder="Search questions…"
+                  className="w-full rounded-lg border border-ink/15 bg-paper py-2 pl-9 pr-3 text-xs"
+                />
               </div>
-            )}
-            {error && (
-              <p role="alert" className="rounded-lg bg-orange-50 p-3 text-xs font-semibold text-coral">
-                {error}
-              </p>
-            )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-[11px] font-bold">
-                Restaurant / Hotel name
-                <input
-                  required
-                  value={form.restaurantName}
-                  onChange={(e) => setForm({ ...form, restaurantName: e.target.value })}
-                  placeholder="Spice Courtyard"
-                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
-                />
-              </label>
-              <label className="block text-[11px] font-bold">
-                Your name
-                <input
-                  required
-                  value={form.contactName}
-                  onChange={(e) => setForm({ ...form, contactName: e.target.value })}
-                  placeholder="Full name"
-                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
-                />
-              </label>
-              <label className="block text-[11px] font-bold">
-                Work email
-                <input
-                  type="email"
-                  required
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="owner@restaurant.com"
-                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
-                />
-              </label>
-              <label className="block text-[11px] font-bold">
-                Phone number
-                <input
-                  required
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="+91 98..."
-                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
-                />
-              </label>
-              <label className="block text-[11px] font-bold">
-                City
-                <input
-                  value={form.city}
-                  onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  placeholder="Bengaluru"
-                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
-                />
-              </label>
-              <label className="block text-[11px] font-bold">
-                Plan
-                <select
-                  value={form.plan}
-                  onChange={(e) => setForm({ ...form, plan: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-normal"
-                >
-                  <option value="30-Day Free Trial">30-Day Free Trial</option>
-                  <option value="Starter">Starter</option>
-                  <option value="Growth">Growth</option>
-                  <option value="Enterprise">Enterprise</option>
-                </select>
-              </label>
             </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-5 py-3 text-xs font-bold text-white hover:bg-moss disabled:opacity-50"
-            >
-              {submitting ? 'Submitting request…' : 'Request 30-day free trial'}
-              <ArrowRight size={14} />
-            </button>
-          </form>
-        </div>
-      </section>
+            <div className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-paper">
+              {filteredFaqs.map((faq, idx) => {
+                const isOpen = openFaq === idx;
+                return (
+                  <div key={faq.q} className="p-4 sm:px-6">
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaq(isOpen ? null : idx)}
+                      className="flex w-full items-center justify-between gap-4 text-left text-sm font-bold text-ink"
+                    >
+                      <span>{faq.q}</span>
+                      <ChevronDown size={16} className={`shrink-0 transition duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    <div className={`grid transition-all duration-300 ease-out ${isOpen ? 'mt-2.5 grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+                      <p className="m-0 overflow-hidden text-xs leading-6 text-ink/75">{faq.a}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
-      {/* 13. Footer */}
-      <footer className="border-t border-ink/10 bg-white">
-        <div className="mx-auto grid max-w-6xl gap-6 px-5 py-10 text-xs sm:grid-cols-3">
-          <div>
-            <b className="font-display text-base">Suraj Labs</b>
-            <p className="mb-0 mt-1.5 text-ink/65">
-              Hospitality operations, QR table ordering, KDS, and custom hotel websites in one system.
-            </p>
+        {/* 12. Final CTA (Feeds into Platform Control Room) */}
+        <section id="trial" className="mx-auto max-w-6xl px-5 py-16">
+          <div className="grid gap-8 rounded-2xl bg-[#173026] p-6 text-white sm:p-10 lg:grid-cols-5">
+            <div className="space-y-4 lg:col-span-2">
+              <p className="m-0 text-[11px] font-bold uppercase tracking-[.18em] text-[#c59d5f]">START YOUR TRIAL</p>
+              <h2 className="m-0 font-display text-3xl font-extrabold">Launch your restaurant workspace</h2>
+              <p className="m-0 text-xs leading-6 text-white/80">
+                Submit your restaurant details below. Our platform team receives your request immediately and provisions your workspace with a 30-day free trial.
+              </p>
+              <div className="flex items-center gap-2 pt-2 text-xs text-white/80">
+                <ShieldCheck size={16} className="text-[#c59d5f]" />
+                <span>No credit card required to start.</span>
+              </div>
+            </div>
+            <form onSubmit={(e) => void submitLead(e)} className="space-y-3 rounded-xl bg-white p-5 text-ink lg:col-span-3">
+              {submitted && (
+                <div role="status" className="rounded-lg border border-moss/30 bg-leaf p-3.5 text-xs">
+                  <b className="block text-sm text-ink">Trial request received</b>
+                  <span className="text-ink/80">We will provision your workspace and send login credentials shortly.</span>
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="rounded-lg bg-orange-50 p-3 text-xs font-semibold text-coral">
+                  {error}
+                </p>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-[11px] font-bold">
+                  Restaurant / Hotel name
+                  <input
+                    required
+                    value={form.restaurantName}
+                    onChange={(e) => setForm({ ...form, restaurantName: e.target.value })}
+                    placeholder="Spice Courtyard"
+                    className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Your name
+                  <input
+                    required
+                    value={form.contactName}
+                    onChange={(e) => setForm({ ...form, contactName: e.target.value })}
+                    placeholder="Full name"
+                    className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Work email
+                  <input
+                    type="email"
+                    required
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    placeholder="owner@restaurant.com"
+                    className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Phone number
+                  <input
+                    required
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    placeholder="+91 98..."
+                    className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  City
+                  <input
+                    value={form.city}
+                    onChange={(e) => setForm({ ...form, city: e.target.value })}
+                    placeholder="Bengaluru"
+                    className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                  />
+                </label>
+                <label className="block text-[11px] font-bold">
+                  Plan
+                  <select
+                    value={form.plan}
+                    onChange={(e) => setForm({ ...form, plan: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-normal"
+                  >
+                    <option value="30-Day Free Trial">30-Day Free Trial</option>
+                    <option value="Starter">Starter</option>
+                    <option value="Growth">Growth</option>
+                    <option value="Enterprise">Enterprise</option>
+                  </select>
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-5 py-3 text-xs font-bold text-white hover:bg-moss disabled:opacity-50"
+              >
+                {submitting ? 'Submitting request…' : 'Request 30-day free trial'}
+                <ArrowRight size={14} />
+              </button>
+            </form>
           </div>
-          <div className="space-y-1.5">
-            <b className="text-[10px] uppercase tracking-wider text-ink/55">Product</b>
-            <a href="#features" className="block text-ink/80 hover:text-ink">Features</a>
-            <a href="#how-it-works" className="block text-ink/80 hover:text-ink">How it works</a>
-            <a href="#case-studies" className="block text-ink/80 hover:text-ink">Case studies</a>
-            <a href="#faqs" className="block text-ink/80 hover:text-ink">FAQs</a>
+        </section>
+
+        {/* 13. Footer */}
+        <footer className="border-t border-ink/10 bg-white">
+          <div className="mx-auto grid max-w-6xl gap-6 px-5 py-10 text-xs sm:grid-cols-3">
+            <div>
+              <b className="font-display text-base">Suraj Labs</b>
+              <p className="mb-0 mt-1.5 text-ink/65">
+                Hospitality operations, QR table ordering, KDS, and custom hotel websites in one system.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <b className="text-[10px] uppercase tracking-wider text-ink/55">Product</b>
+              <a href="#features" className="block text-ink/80 hover:text-ink">Features</a>
+              <a href="#how-it-works" className="block text-ink/80 hover:text-ink">How it works</a>
+              <a href="#case-studies" className="block text-ink/80 hover:text-ink">Case studies</a>
+              <a href="#faqs" className="block text-ink/80 hover:text-ink">FAQs</a>
+            </div>
+            <div className="space-y-1.5">
+              <b className="text-[10px] uppercase tracking-wider text-ink/55">Portals</b>
+              <a href="/login" className="block font-semibold text-ink hover:underline">Hotel Workspace Login</a>
+              <a href="/platform" className="block font-semibold text-ink hover:underline">Platform Control Room</a>
+              <p className="pt-2 text-[11px] text-ink/50">© {new Date().getFullYear()} Suraj Labs · Updated Dec 2026</p>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <b className="text-[10px] uppercase tracking-wider text-ink/55">Portals</b>
-            <a href="/login" className="block font-semibold text-ink hover:underline">Hotel Workspace Login</a>
-            <a href="/platform" className="block font-semibold text-ink hover:underline">Platform Control Room</a>
-            <p className="pt-2 text-[11px] text-ink/50">© {new Date().getFullYear()} Suraj Labs · Updated Dec 2026</p>
-          </div>
-        </div>
-      </footer>
+        </footer>
       </main>
       <BackToTopButton />
       <FloatingContactButton
