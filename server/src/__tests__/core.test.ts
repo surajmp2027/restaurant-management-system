@@ -4,6 +4,7 @@ import { effectiveMenuPrice, isWithinTimeWindow, resolveMenuOptions } from '../l
 import { isValidObjectId, param, withMongoId } from '../lib/serializers.js';
 import { formatZodError } from '../lib/validate.js';
 import { parseCookies } from '../lib/cookies.js';
+import { generateTablePin, signTablePinToken, verifyTablePinCode, verifyTablePinToken } from '../lib/table-pin.js';
 import { sanitizeHttpUrl } from '../lib/website-config.js';
 import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import { sanitizeValue } from '../middleware/security.js';
@@ -114,5 +115,15 @@ describe('security helpers', () => {
       websone_csrf: 'abc123',
       bad: '%E0%A4%A',
     });
+  });
+
+  it('generates 4-digit table PINs and invalidates tokens when PIN rotates', () => {
+    const pin = generateTablePin();
+    expect(pin).toMatch(/^\d{4}$/);
+    expect(verifyTablePinCode(pin, pin)).toBe(true);
+    expect(verifyTablePinCode(pin, '0000')).toBe(pin === '0000');
+    const token = signTablePinToken('table123', pin);
+    expect(verifyTablePinToken('table123', pin, token)).toBe(true);
+    expect(verifyTablePinToken('table123', '9999', token)).toBe(pin === '9999');
   });
 });

@@ -8,6 +8,7 @@ import { recordAudit } from '../lib/audit.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getStaffAssignmentsMap, requireModulePermission, saveStaffAssignments } from '../lib/staff-permissions.js';
+import { generateTablePin, getTablePin, getTablePinMap, setTablePin } from '../lib/table-pin.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom } from '../realtime/socket.js';
 
@@ -76,15 +77,21 @@ async function saveRestaurantFloors(restaurantId: string, floors: string[]): Pro
 }
 
 router.get('/', asyncRoute(async (req, res) => {
-  const tables = await prisma.table.findMany({
-    where: { restaurantId: req.auth!.restaurantId },
-    orderBy: { label: 'asc' },
-  });
+  const [tables, pinMap] = await Promise.all([
+    prisma.table.findMany({
+      where: { restaurantId: req.auth!.restaurantId },
+      orderBy: { label: 'asc' },
+    }),
+    getTablePinMap(req.auth!.restaurantId),
+  ]);
   const floors = await getRestaurantFloors(
     req.auth!.restaurantId,
     tables.map((t) => t.floor),
   );
-  return res.json({ tables: withMongoIds(tables), floors });
+  return res.json({
+    tables: withMongoIds(tables).map((t) => ({ ...t, tablePin: pinMap.get(t._id) || '' })),
+    floors,
+  });
 }));
 
 const floorNameSchema = z.object({ name: z.string().trim().min(1).max(60) });
@@ -255,9 +262,46 @@ router.patch(
       where: { id: existing.id },
       data: req.body,
     });
-    const payload = withMongoId(table);
+    let currentPin = await getTablePin(table.id);
+    if (req.body.status === 'seated' && !currentPin) {
+      currentPin = generateTablePin();
+      await setTablePin(table.id, currentPin);
+    } else if (req.body.status === 'available' && currentPin) {
+      currentPin = '';
+      await setTablePin(table.id, '');
+    }
+    const payload = { ...withMongoId(table), tablePin: currentPin };
     (req.app.get('io') as SocketServer).to(restaurantRoom(req.auth!.restaurantId)).emit('table:updated', payload);
     return res.json({ table: payload });
+  }),
+);
+
+router.post(
+  '/:id/pin',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff'),
+  asyncRoute(async (req, res) => {
+    const id = param(req.params.id);
+    if (!isValidObjectId(id)) return res.status(404).json({ error: 'Table not found in this hotel.' });
+    const existing = await prisma.table.findFirst({
+      where: { id, restaurantId: req.auth!.restaurantId },
+    });
+    if (!existing) return res.status(404).json({ error: 'Table not found in this hotel.' });
+
+    const nextPin = req.body?.clear ? '' : generateTablePin();
+    await setTablePin(existing.id, nextPin);
+    await recordAudit({
+      restaurantId: req.auth!.restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: nextPin ? 'table.pin.generated' : 'table.pin.cleared',
+      targetType: 'Table',
+      targetId: existing.id,
+      details: `${existing.label}: ${nextPin ? 'activated 4-digit table PIN' : 'cleared table PIN'}`,
+    });
+    const payload = { ...withMongoId(existing), tablePin: nextPin };
+    (req.app.get('io') as SocketServer).to(restaurantRoom(req.auth!.restaurantId)).emit('table:updated', payload);
+    return res.json({ tablePin: nextPin, table: payload });
   }),
 );
 

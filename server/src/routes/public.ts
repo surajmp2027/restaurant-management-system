@@ -10,6 +10,7 @@ import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
 import { getHiddenReviewIds } from '../lib/reviews.js';
 import { resolveAssignedStaffIdsForTable } from '../lib/staff-permissions.js';
+import { getTablePin, signTablePinToken, verifyTablePinCode, verifyTablePinToken } from '../lib/table-pin.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
@@ -106,7 +107,7 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
     return res.status(404).json({ error: 'This table link is not valid.' });
   }
 
-  const [restaurant, rawMenu] = await Promise.all([
+  const [restaurant, rawMenu, activePin] = await Promise.all([
     prisma.restaurant.findUnique({
       where: { id: table.restaurantId },
       select: { id: true, name: true, settings: true },
@@ -114,6 +115,7 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
     prisma.menuItem.findMany({
       where: { restaurantId: table.restaurantId, isAvailable: true },
     }),
+    getTablePin(table.id),
   ]);
 
   const now = new Date();
@@ -136,16 +138,49 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
           },
         }
       : null,
-    table: { id: table.id, label: table.label, seats: table.seats },
+    table: { id: table.id, label: table.label, seats: table.seats, pinRequired: Boolean(activePin) },
     menu,
     sharedCart: table.sharedCart || [],
     recommendations,
   });
 }));
 
+router.post('/tables/:code/verify-pin', callStaffLimiter, enumerationGuard, asyncRoute(async (req, res) => {
+  const table = await publicTable(req.params.code);
+  if (!table) {
+    recordInvalidTableLookup(req);
+    return res.status(404).json({ error: 'This table link is not valid.' });
+  }
+  const activePin = await getTablePin(table.id);
+  if (!activePin) {
+    return res.json({ ok: true, pinRequired: false, pinToken: '' });
+  }
+  const provided = String(req.body?.pin || '').trim();
+  if (!verifyTablePinCode(activePin, provided)) {
+    return res.status(403).json({ error: 'Incorrect 4-digit table PIN. Ask your server for the active table PIN.' });
+  }
+  return res.json({ ok: true, pinRequired: true, pinToken: signTablePinToken(table.id, activePin) });
+}));
+
+async function ensureTablePinAuthorized(tableId: string, req: { headers: Record<string, unknown>; body?: Record<string, unknown> }): Promise<boolean> {
+  const activePin = await getTablePin(tableId);
+  if (!activePin) return true;
+  const headerToken = String(req.headers['x-table-pin-token'] || '');
+  const bodyToken = String(req.body?.pinToken || '');
+  const bodyPin = String(req.body?.pin || '');
+  return (
+    verifyTablePinToken(tableId, activePin, headerToken) ||
+    verifyTablePinToken(tableId, activePin, bodyToken) ||
+    verifyTablePinCode(activePin, bodyPin)
+  );
+}
+
 router.post('/tables/:code/cart', validateBody(sharedCartSchema), asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
+  if (!(await ensureTablePinAuthorized(table.id, req))) {
+    return res.status(403).json({ error: 'Enter the 4-digit table PIN from your server to order.', pinRequired: true });
+  }
 
   const menuItem = await prisma.menuItem.findFirst({
     where: { id: req.body.itemId, restaurantId: table.restaurantId, isAvailable: true },
@@ -205,6 +240,9 @@ router.delete('/tables/:code/cart', asyncRoute(async (req, res) => {
 router.post('/tables/:code/orders', orderLimiter, validateBody(createOrderSchema), asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
+  if (!(await ensureTablePinAuthorized(table.id, req))) {
+    return res.status(403).json({ error: 'Enter the 4-digit table PIN from your server to place an order.', pinRequired: true });
+  }
 
   const reservation = await getActiveTableReservation(table.restaurantId, table.id);
   if (reservation) {

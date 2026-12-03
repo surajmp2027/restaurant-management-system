@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Box, Check, FolderKanban, Grid2X2, Pencil, Plus, QrCode, RotateCcw, Trash2, Users, X } from "lucide-react";
+import { Box, Check, Copy, FolderKanban, Grid2X2, KeyRound, Pencil, Plus, QrCode, RotateCcw, Trash2, Users, X } from "lucide-react";
 import { apiFetch } from "../api";
 import { useLanguage } from "../i18n";
 import WaitlistPanel from "./WaitlistPanel";
@@ -13,6 +13,7 @@ export type FloorTable = {
   state: "Available" | "Seated" | "Needs help" | "Ready";
   positionX: number;
   positionY: number;
+  tablePin?: string;
 };
 type Draft = {
   label: string;
@@ -706,6 +707,83 @@ export default function FloorManagement({
                       <Check size={15} />
                       {saving ? "Saving…" : t("floor.save")}
                     </button>
+                    {selected.apiId && (
+                      <div className="mt-3 space-y-2 rounded-xl border border-ink/10 bg-paper/60 p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-moss">
+                            <KeyRound size={12} /> Table Security PIN
+                          </span>
+                          {selected.tablePin ? (
+                            <span className="rounded-md bg-ink px-2 py-0.5 font-mono text-xs font-extrabold tracking-widest text-white">
+                              {selected.tablePin}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-ink/45">Inactive</span>
+                          )}
+                        </div>
+                        <p className="m-0 text-[10px] leading-4 text-ink/60">
+                          When active, guests must enter this 4-digit PIN before ordering so outsiders cannot place fake orders.
+                        </p>
+                        <div className="flex gap-1.5">
+                          {selected.tablePin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(selected.tablePin || "");
+                                notify(`Copied PIN ${selected.tablePin} for ${selected.label}`);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-ink/15 bg-white px-2.5 py-1.5 text-[10px] font-bold hover:bg-paper"
+                            >
+                              <Copy size={11} /> Copy
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await apiFetch<{ tablePin: string }>(`/tables/${selected.apiId}/pin`, {
+                                  method: "POST",
+                                  token: token(),
+                                  body: {},
+                                });
+                                onTablesChange((cur) =>
+                                  cur.map((t) => (t.id === selected.id ? { ...t, tablePin: res.tablePin } : t)),
+                                );
+                                notify(`${selected.label} PIN set to ${res.tablePin}`);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Could not generate PIN.");
+                              }
+                            }}
+                            className="flex-1 rounded-md bg-ink px-2.5 py-1.5 text-[10px] font-bold text-white"
+                          >
+                            {selected.tablePin ? "Rotate PIN" : "Activate PIN"}
+                          </button>
+                          {selected.tablePin && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(`/tables/${selected.apiId}/pin`, {
+                                    method: "POST",
+                                    token: token(),
+                                    body: { clear: true },
+                                  });
+                                  onTablesChange((cur) =>
+                                    cur.map((t) => (t.id === selected.id ? { ...t, tablePin: "" } : t)),
+                                  );
+                                  notify(`Cleared PIN for ${selected.label}`);
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : "Could not clear PIN.");
+                                }
+                              }}
+                              className="rounded-md border border-ink/15 bg-white px-2.5 py-1.5 text-[10px] font-bold text-coral hover:bg-orange-50"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     {selected.apiId && staffList.length > 0 && (
                       <div className="mt-3 space-y-2 border-t border-ink/10 pt-3">
                         <p className="m-0 text-[10px] font-bold">Assigned staff for {selected.label}</p>

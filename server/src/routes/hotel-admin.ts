@@ -852,4 +852,52 @@ router.patch('/hotel/reviews/:id', requireHotelManagement, asyncRoute(async (req
   return res.json({ id: existing.id, approved });
 }));
 
+router.get('/hotel/settings', requireHotelManagement, asyncRoute(async (req, res) => {
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { settings: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+  return res.json({
+    settings: {
+      wifiSsid: restaurant.settings.wifiSsid || '',
+      wifiPassword: restaurant.settings.wifiPassword || '',
+      taxRate: restaurant.settings.taxRate,
+      serviceCharge: restaurant.settings.serviceCharge,
+    },
+  });
+}));
+
+router.patch('/hotel/settings', requireHotelManagement, asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Manager or admin access is required to update hotel settings.' });
+  }
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { id: true, settings: true },
+  });
+  if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
+
+  const body = req.body as Record<string, unknown>;
+  const nextSettings = {
+    ...restaurant.settings,
+    wifiSsid: body.wifiSsid !== undefined ? String(body.wifiSsid).trim().slice(0, 64) : restaurant.settings.wifiSsid,
+    wifiPassword: body.wifiPassword !== undefined ? String(body.wifiPassword).trim().slice(0, 64) : restaurant.settings.wifiPassword,
+    taxRate: body.taxRate !== undefined ? Math.max(0, Math.min(0.5, Number(body.taxRate) || 0)) : restaurant.settings.taxRate,
+    serviceCharge: body.serviceCharge !== undefined ? Math.max(0, Math.min(0.5, Number(body.serviceCharge) || 0)) : restaurant.settings.serviceCharge,
+  };
+  await prisma.restaurant.update({
+    where: { id: restaurant.id },
+    data: { settings: nextSettings },
+  });
+  return res.json({
+    settings: {
+      wifiSsid: nextSettings.wifiSsid,
+      wifiPassword: nextSettings.wifiPassword,
+      taxRate: nextSettings.taxRate,
+      serviceCharge: nextSettings.serviceCharge,
+    },
+  });
+}));
+
 export default router;

@@ -26,6 +26,7 @@ import {
   SkipToContentLink,
 } from '../components/SiteUtilities';
 import { captureUtmParams } from '../lib/utm';
+import { smartSearchMenu } from '../lib/smart-search';
 import { WEBSITE_PATTERNS, type WebsitePattern } from '../websitePatterns';
 
 export type CustomSectionLayout = 'banner' | 'split' | 'cards';
@@ -165,14 +166,9 @@ export function HotelWebsiteView({
     [baseMenu],
   );
 
-  const filteredMenuByCategory = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = baseMenu.filter((item) => {
+  const { filteredMenuByCategory, smartSuggestions } = useMemo(() => {
+    const preFiltered = baseMenu.filter((item) => {
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
-      if (q) {
-        const hay = `${item.name} ${item.description} ${item.category} ${(item.dietary || []).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       for (const f of activeFilters) {
         if (f === 'Combos') {
           if (!item.isCombo) return false;
@@ -188,13 +184,14 @@ export function HotelWebsiteView({
       }
       return true;
     });
+    const { exactMatches, suggestions } = smartSearchMenu(preFiltered, searchQuery);
     const groups = new Map<string, SiteMenuItem[]>();
-    for (const item of filtered) {
+    for (const item of exactMatches) {
       const list = groups.get(item.category) || [];
       list.push(item);
       groups.set(item.category, list);
     }
-    return [...groups.entries()];
+    return { filteredMenuByCategory: [...groups.entries()], smartSuggestions: suggestions };
   }, [baseMenu, selectedCategory, searchQuery, activeFilters]);
 
   const avgRating = useMemo(() => {
@@ -367,12 +364,24 @@ export function HotelWebsiteView({
           </div>
 
           {filteredMenuByCategory.length === 0 ? (
-            <div className={`rounded-2xl border p-8 text-center text-sm opacity-80 ${theme.cardBg}`}>
-              <p className="m-0">
+            <div className={`rounded-2xl border p-6 text-center text-sm opacity-90 ${theme.cardBg}`}>
+              <p className="m-0 font-semibold">
                 {baseMenu.length === 0
                   ? 'Menu items will appear here soon.'
-                  : 'No dishes match your search or dietary filters.'}
+                  : searchQuery.trim()
+                    ? `No exact match for “${searchQuery}” — are you looking for this?`
+                    : 'No dishes match your dietary filters.'}
               </p>
+              {smartSuggestions.length > 0 && (
+                <div className={`mt-4 grid gap-3 text-left ${compactPreview ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-4'}`}>
+                  {smartSuggestions.map((item) => (
+                    <article key={item._id} className="rounded-xl border border-current/15 p-3 text-xs">
+                      <b className="block truncate">{item.name}</b>
+                      <small className="block opacity-65">{item.category} · {inr(item.effectivePrice ?? item.price)}</small>
+                    </article>
+                  ))}
+                </div>
+              )}
               {(searchQuery || selectedCategory !== 'All' || activeFilters.length > 0) && (
                 <button
                   type="button"
@@ -381,7 +390,7 @@ export function HotelWebsiteView({
                     setSelectedCategory('All');
                     setActiveFilters([]);
                   }}
-                  className={`mt-3 rounded-lg px-4 py-2 text-xs font-bold ${theme.accent}`}
+                  className={`mt-4 rounded-lg px-4 py-2 text-xs font-bold ${theme.accent}`}
                 >
                   Clear filters
                 </button>

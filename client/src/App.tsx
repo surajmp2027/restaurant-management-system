@@ -182,6 +182,7 @@ function mapLiveTable(table: {
   positionX?: number;
   positionY?: number;
   status?: string;
+  tablePin?: string;
 }): Table {
   const tableNumber = Number(table.label.match(/\d+/)?.[0] || 0);
   const statusMap: Record<string, Table["state"]> = {
@@ -199,6 +200,7 @@ function mapLiveTable(table: {
     state: statusMap[table.status || "available"] || "Available",
     positionX: table.positionX ?? 0,
     positionY: table.positionY ?? 0,
+    tablePin: table.tablePin || "",
   };
 }
 
@@ -818,6 +820,9 @@ export function Workspace() {
               <button onClick={() => { setSupportOpen(false); setView("Team"); }} className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold">Team access</button>
               <button onClick={() => setSupportOpen(false)} className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold">Close</button>
             </div>
+            {["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(currentUser?.role || "") && (
+              <WifiSettingsCard notify={notify} />
+            )}
           </section>
         </div>
       )}
@@ -1670,4 +1675,62 @@ function nextStatus(status: OrderStatus): OrderStatus {
       : status === "Ready"
         ? "Served"
         : "Served";
+}
+
+function WifiSettingsCard({ notify }: { notify: (text: string) => void }) {
+  const [ssid, setSsid] = useState("");
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    apiFetch<{ settings: { wifiSsid: string; wifiPassword: string } }>("/hotel/settings")
+      .then((res) => {
+        setSsid(res.settings.wifiSsid || "");
+        setPassword(res.settings.wifiPassword || "");
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveWifi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await apiFetch("/hotel/settings", {
+        method: "PATCH",
+        body: { wifiSsid: ssid.trim(), wifiPassword: password.trim() },
+      });
+      notify("Guest Wi-Fi details saved");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not save Wi-Fi settings");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => void saveWifi(e)} className="mt-4 space-y-2.5 border-t border-ink/10 pt-4">
+      <b className="block text-xs">Guest Wi-Fi setup (shown on table QR menu)</b>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <input
+          value={ssid}
+          onChange={(e) => setSsid(e.target.value)}
+          placeholder="Wi-Fi network name (SSID)"
+          className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
+        />
+        <input
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Wi-Fi password"
+          className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
+        />
+      </div>
+      <button
+        type="submit"
+        disabled={saving}
+        className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+      >
+        {saving ? "Saving…" : "Save Wi-Fi"}
+      </button>
+    </form>
+  );
 }

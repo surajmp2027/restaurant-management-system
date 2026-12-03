@@ -8,8 +8,10 @@ import {
   Clock3,
   Coffee,
   CreditCard,
+  KeyRound,
   Moon,
   Plus,
+  Search,
   Sparkles,
   Star,
   Sun,
@@ -18,6 +20,7 @@ import {
 } from "lucide-react";
 import { io } from "socket.io-client";
 import { API_BASE_URL, apiFetch } from "../api";
+import { smartSearchMenu } from "../lib/smart-search";
 import { enablePushNotifications } from "../push";
 import { useLanguage } from "../i18n";
 import { useTheme } from "../theme";
@@ -51,7 +54,7 @@ type SharedCartItem = {
   options: { name: string; priceDelta: number }[];
   notes: string;
 };
-type TableInfo = { id: string; label: string; seats: number };
+type TableInfo = { id: string; label: string; seats: number; pinRequired?: boolean };
 type PublicRestaurant = {
   name: string;
   settings: { wifiSsid?: string; wifiPassword?: string; currency?: string };
@@ -90,6 +93,12 @@ export default function GuestApp() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [category, setCategory] = useState("All");
+  const [menuSearch, setMenuSearch] = useState("");
+  const [pinToken, setPinToken] = useState(() => sessionStorage.getItem(`websone-pin-${tableCode}`) || "");
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [pinBusy, setPinBusy] = useState(false);
   const [cartLines, setCartLines] = useState<{ key: string; itemId: string; options: { name: string; priceDelta: number }[]; quantity: number }[]>([]);
   const [activeTab, setActiveTab] = useState<"Menu" | "Rewards" | "Games">(
     "Menu",
@@ -209,8 +218,12 @@ export default function GuestApp() {
       setOrders([]);
     }
   };
-  const visibleMenu = menu.filter(
+  const categoryMenu = menu.filter(
     (item) => category === "All" || item.category === category,
+  );
+  const { exactMatches: visibleMenu, suggestions: searchSuggestions } = useMemo(
+    () => smartSearchMenu(categoryMenu, menuSearch),
+    [categoryMenu, menuSearch],
   );
   const cartKey = (itemId: string, opts: { name: string; priceDelta: number }[]) =>
     `${itemId}::${[...opts].map((o) => o.name).sort().join("|")}`;
@@ -261,14 +274,41 @@ export default function GuestApp() {
   );
   const tipTotal = openOrders.reduce((sum, order) => sum + (order.tip ?? 0), 0);
 
+  const verifyTablePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinBusy(true);
+    setPinError("");
+    try {
+      const res = await apiFetch<{ ok: boolean; pinToken: string }>(
+        `/public/tables/${encodeURIComponent(tableCode)}/verify-pin`,
+        { method: "POST", body: { pin: pinInput.trim() } },
+      );
+      if (res.pinToken) {
+        sessionStorage.setItem(`websone-pin-${tableCode}`, res.pinToken);
+        setPinToken(res.pinToken);
+      }
+      setPinModalOpen(false);
+      setPinInput("");
+      notify("Table verified! You can place your order now.");
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : "Invalid table PIN.");
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
   const submitOrder = async () => {
+    if (table?.pinRequired && !pinToken) {
+      setPinModalOpen(true);
+      return;
+    }
     try {
       const items = cartLines
         .filter((l) => l.quantity > 0)
         .map((l) => ({ itemId: l.itemId, quantity: l.quantity, options: l.options }));
       const result = await apiFetch<{ order: GuestOrder }>(
         "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
-        { method: "POST", body: { items, tip } },
+        { method: "POST", body: { items, tip, pinToken } },
       );
       setOrders((current) => [result.order, ...current]);
       setCartLines([]);
@@ -276,11 +316,13 @@ export default function GuestApp() {
       setTip(0);
       notify(`${result.order.orderNumber} sent to the kitchen`);
     } catch (requestError) {
-      notify(
-        requestError instanceof Error
-          ? requestError.message
-          : "Order could not be sent.",
-      );
+      const msg = requestError instanceof Error ? requestError.message : "Order could not be sent.";
+      if (msg.toLowerCase().includes("pin")) {
+        sessionStorage.removeItem(`websone-pin-${tableCode}`);
+        setPinToken("");
+        setPinModalOpen(true);
+      }
+      notify(msg);
     }
   };
   const syncSharedItem = async (item: MenuItem, quantity: number) => {
@@ -289,7 +331,7 @@ export default function GuestApp() {
         `/public/tables/${encodeURIComponent(tableCode)}/cart`,
         {
           method: "POST",
-          body: { guestId, guestName: "Table guest", itemId: item._id, quantity, options: selectedOptions[item._id] || [] },
+          body: { guestId, guestName: "Table guest", itemId: item._id, quantity, options: selectedOptions[item._id] || [], pinToken },
         },
       );
       setSharedCart(res.sharedCart);
@@ -297,17 +339,27 @@ export default function GuestApp() {
   };
   const submitSharedOrder = async () => {
     if (!sharedCart.length) return;
+    if (table?.pinRequired && !pinToken) {
+      setPinModalOpen(true);
+      return;
+    }
     try {
       const items = sharedCart.map((c) => ({ itemId: c.itemId, quantity: c.quantity, options: c.options || [], notes: c.notes || "" }));
       const result = await apiFetch<{ order: GuestOrder }>(
         `/public/tables/${encodeURIComponent(tableCode)}/orders`,
-        { method: "POST", body: { items, tip, clearSharedCart: true } },
+        { method: "POST", body: { items, tip, clearSharedCart: true, pinToken } },
       );
       setOrders((cur) => [result.order, ...cur]);
       setSharedCart([]);
       notify(`Group order ${result.order.orderNumber} sent!`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Could not send group order.");
+      const msg = err instanceof Error ? err.message : "Could not send group order.";
+      if (msg.toLowerCase().includes("pin")) {
+        sessionStorage.removeItem(`websone-pin-${tableCode}`);
+        setPinToken("");
+        setPinModalOpen(true);
+      }
+      notify(msg);
     }
   };
   const payOnline = async () => {
@@ -786,11 +838,16 @@ export default function GuestApp() {
           </button>
           <button
             onClick={() => {
-              if (restaurant.settings.wifiSsid)
-                notify(
-                  `WiFi: ${restaurant.settings.wifiSsid} · Password: ${restaurant.settings.wifiPassword || "Ask staff"}`,
-                );
-              else notify("Ask staff for guest WiFi details.");
+              const ssid = restaurant.settings.wifiSsid;
+              const pass = restaurant.settings.wifiPassword;
+              if (pass) {
+                void navigator.clipboard?.writeText(pass).catch(() => {});
+                notify(`Wi-Fi${ssid ? ` (${ssid})` : ""} password copied: ${pass}`);
+              } else if (ssid) {
+                notify(`Wi-Fi: ${ssid} · Ask staff for password`);
+              } else {
+                notify("Ask staff for guest Wi-Fi details.");
+              }
             }}
             className="ml-auto flex items-center gap-1 text-xs font-bold"
           >
@@ -869,6 +926,25 @@ export default function GuestApp() {
                 {t("guest.needHelp")}
               </button>
             </div>
+            <div className="relative mb-3">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/45" />
+              <input
+                value={menuSearch}
+                onChange={(e) => setMenuSearch(e.target.value)}
+                placeholder="Search dishes, e.g. chai, dosa, spicy, paneer…"
+                className="w-full rounded-xl border border-ink/10 bg-white py-2.5 pl-9 pr-8 text-xs outline-none focus:border-moss"
+              />
+              {menuSearch && (
+                <button
+                  type="button"
+                  onClick={() => setMenuSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/45 hover:text-ink"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
             <div className="mb-4 flex gap-2 overflow-x-auto">
               {["All", ...new Set(menu.map((item) => item.category))].map(
                 (value) => (
@@ -882,6 +958,36 @@ export default function GuestApp() {
                 ),
               )}
             </div>
+            {visibleMenu.length === 0 && menuSearch.trim() && (
+              <section className="mb-4 rounded-xl border border-moss/25 bg-white p-4">
+                <p className="m-0 text-xs font-bold text-ink">
+                  No exact match for “{menuSearch}” — are you looking for this?
+                </p>
+                <p className="mb-3 mt-0.5 text-[11px] text-ink/55">
+                  Available kitchen picks that match your search:
+                </p>
+                <div className="space-y-2">
+                  {searchSuggestions.map((item) => (
+                    <div key={item._id} className="flex items-center justify-between gap-3 rounded-lg border border-ink/10 bg-paper p-2.5 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <b className="block truncate">{item.name}</b>
+                        <small className="text-[10px] text-ink/55">{item.category} · {formatMoney(itemPrice(item))}</small>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.options?.length) setOptionItem(item);
+                          else addCartLine(item, [], 1);
+                        }}
+                        className="rounded-lg bg-ink px-3 py-1.5 text-[10px] font-bold text-white"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="space-y-3">
               {visibleMenu.map((item) => (
                 <article
@@ -1106,6 +1212,47 @@ export default function GuestApp() {
             >
               Add to order · {formatMoney(itemPrice(optionItem))}
             </button>
+          </section>
+        </div>
+      )}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-ink/60 p-4" role="dialog" aria-modal="true">
+          <section className="relative w-full max-w-xs rounded-2xl bg-white p-6 shadow-2xl">
+            <button
+              onClick={() => setPinModalOpen(false)}
+              aria-label="Close"
+              className="absolute right-4 top-4"
+            >
+              <X size={18} />
+            </button>
+            <span className="grid h-10 w-10 place-items-center rounded-full bg-leaf text-moss">
+              <KeyRound size={18} />
+            </span>
+            <p className="mt-4 text-[9px] font-bold tracking-[.15em] text-moss">TABLE VERIFICATION</p>
+            <h2 className="mt-1 font-display text-xl font-extrabold">Enter 4-digit table PIN</h2>
+            <p className="text-xs leading-5 text-ink/60">
+              Ask your server for the active PIN for <b>{table.label}</b> to confirm you are seated at the table.
+            </p>
+            {pinError && <p role="alert" className="mt-2 rounded-lg bg-orange-50 p-2 text-[11px] font-semibold text-coral">{pinError}</p>}
+            <form onSubmit={(e) => void verifyTablePin(e)} className="mt-3 space-y-3">
+              <input
+                autoFocus
+                inputMode="numeric"
+                maxLength={4}
+                required
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full rounded-xl border border-ink/20 py-3 text-center font-mono text-xl font-extrabold tracking-[0.5em]"
+              />
+              <button
+                type="submit"
+                disabled={pinBusy || pinInput.length < 4}
+                className="w-full rounded-xl bg-ink py-3 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {pinBusy ? "Verifying…" : "Verify & unlock ordering"}
+              </button>
+            </form>
           </section>
         </div>
       )}
