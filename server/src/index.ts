@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
@@ -26,6 +27,10 @@ import waitlistRouter from './routes/waitlist.js';
 
 const app = express();
 const server = http.createServer(app);
+server.headersTimeout = 15_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 5_000;
+app.set('trust proxy', 1);
 const rawOrigins = (process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN || 'http://localhost:5173')
   .split(',')
   .map((o) => o.trim())
@@ -47,22 +52,41 @@ app.set('io', io);
 configureSocketIO(io);
 
 app.disable('x-powered-by');
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'http') {
+    return res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
+  }
+  const rawUrl = req.originalUrl || req.url || '';
+  if (rawUrl.includes('..') || /%2e%2e/i.test(rawUrl) || rawUrl.includes('\0') || /%00/i.test(rawUrl) || rawUrl.includes('\\')) {
+    return res.status(400).json({ error: 'Invalid request path.' });
+  }
+  return next();
+});
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
       imgSrc: ["'self'", 'data:', 'blob:'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
       connectSrc: ["'self'", 'ws:', 'wss:', clientOrigin],
     },
   },
+  hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31_536_000, includeSubDomains: true, preload: true } : false,
   crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: { policy: 'same-origin' },
   frameguard: { action: 'deny' },
   referrerPolicy: { policy: 'no-referrer' },
 }));
 app.use((_req, res, next) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   next();
 });
 app.use(cors({ origin: corsOriginCheck, credentials: true }));
@@ -89,7 +113,10 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   );
   if (usingCookieAuth) {
     const csrfHeader = String(req.headers['x-csrf-token'] || '');
-    if (!csrfHeader || csrfHeader !== cookies[CSRF_COOKIE]) {
+    const csrfCookie = String(cookies[CSRF_COOKIE] || '');
+    const a = Buffer.from(csrfHeader);
+    const b = Buffer.from(csrfCookie);
+    if (!csrfHeader || !csrfCookie || a.length !== b.length || !timingSafeEqual(a, b)) {
       return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
     }
   }

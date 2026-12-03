@@ -65,7 +65,7 @@ router.post('/auth/login', validateBody(platformLoginSchema), asyncRoute(async (
     where: { id: admin.id },
     data: { lastLoginAt: new Date() },
   });
-  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { expiresIn: '15m' });
+  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '15m' });
   const refreshToken = await createRefreshTokenRecord({ userId: admin.id, scope: 'platform' });
   setAuthCookies(res, {
     accessCookie: PLATFORM_ACCESS_COOKIE,
@@ -99,7 +99,7 @@ router.post('/auth/refresh', asyncRoute(async (req, res) => {
     clearAuthCookies(res, PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE);
     return res.status(401).json({ error: 'Platform access has been disabled.' });
   }
-  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { expiresIn: '15m' });
+  const token = jwt.sign({ sub: admin.id, scope: 'platform', role: 'superadmin' }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '15m' });
   setAuthCookies(res, {
     accessCookie: PLATFORM_ACCESS_COOKIE,
     refreshCookie: PLATFORM_REFRESH_COOKIE,
@@ -124,7 +124,7 @@ router.use(asyncRoute(async (req, res, next) => {
     return res.status(401).json({ error: 'Platform admin sign-in required.' });
   }
   try {
-    const claims = jwt.verify(token, process.env.JWT_SECRET) as { sub: string; scope: string; role: string };
+    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }) as { sub: string; scope: string; role: string };
     if (claims.scope !== 'platform' || claims.role !== 'superadmin' || !isValidObjectId(claims.sub)) {
       return res.status(403).json({ error: 'Platform admin access required.' });
     }

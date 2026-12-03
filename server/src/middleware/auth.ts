@@ -20,7 +20,7 @@ export function signToken(staff: Pick<Staff, 'id' | 'restaurantId' | 'role' | 't
   return jwt.sign(
     { sub: staff.id, restaurantId: staff.restaurantId, role: staff.role, scope: 'hotel', ver: staff.tokenVersion || 0 },
     process.env.JWT_SECRET,
-    { expiresIn: '15m' },
+    { algorithm: 'HS256', expiresIn: '15m' },
   );
 }
 
@@ -32,7 +32,7 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: 'Sign in to a restaurant workspace.' });
   }
   try {
-    const claims = jwt.verify(token, process.env.JWT_SECRET) as HotelClaims;
+    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }) as HotelClaims;
     if (claims.scope !== 'hotel' || !isValidObjectId(claims.restaurantId) || !isValidObjectId(claims.sub)) {
       return res.status(401).json({ error: 'Invalid session.' });
     }

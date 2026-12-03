@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { effectiveMenuPrice, isWithinTimeWindow, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { isValidObjectId, param, withMongoId } from '../lib/serializers.js';
 import { formatZodError } from '../lib/validate.js';
+import { parseCookies } from '../lib/cookies.js';
+import { sanitizeHttpUrl } from '../lib/website-config.js';
 import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import { sanitizeValue } from '../middleware/security.js';
 
@@ -96,5 +98,21 @@ describe('stripImageMetadata', () => {
     expect(cleaned.includes(Buffer.from('IHDR'))).toBe(true);
     expect(cleaned.includes(Buffer.from('IDAT'))).toBe(true);
     expect(cleaned.includes(Buffer.from('IEND'))).toBe(true);
+  });
+});
+
+describe('security helpers', () => {
+  it('blocks javascript:, data:, and invalid URLs in sanitizeHttpUrl', () => {
+    expect(sanitizeHttpUrl('javascript:alert(1)')).toBe('');
+    expect(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(sanitizeHttpUrl('ftp://example.com')).toBe('');
+    expect(sanitizeHttpUrl('https://maps.google.com/?cid=123')).toBe('https://maps.google.com/?cid=123');
+  });
+
+  it('parses cookie headers safely without throwing on malformed encoding', () => {
+    expect(parseCookies('websone_csrf=abc123; bad=%E0%A4%A')).toEqual({
+      websone_csrf: 'abc123',
+      bad: '%E0%A4%A',
+    });
   });
 });

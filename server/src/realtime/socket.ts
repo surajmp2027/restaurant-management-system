@@ -18,7 +18,7 @@ export function configureSocketIO(io: SocketServer) {
       if (!process.env.JWT_SECRET) return next(new Error('Unauthorized'));
 
       if (token) {
-        const claims = jwt.verify(token, process.env.JWT_SECRET) as {
+        const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }) as {
           sub: string;
           restaurantId: string;
           scope: string;

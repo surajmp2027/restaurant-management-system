@@ -297,15 +297,16 @@ export default function LandingPage() {
       </header>
       <main id="main-content">
 
-        {/* 2. Hero Section */}
+        {/* 2. Hero Section (Zomato-inspired full-bleed food photography + floating preview) */}
         <section id="top" className="relative overflow-hidden bg-[#11241c] text-white">
+          <img
+            src="/images/hero-feast.jpg"
+            alt="Artisan restaurant dining table spread"
+            className="absolute inset-0 h-full w-full object-cover opacity-35"
+          />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-30"
-            style={{
-              backgroundImage:
-                'radial-gradient(circle at 80% 20%, rgba(197, 157, 95, 0.32), transparent 45%), radial-gradient(circle at 15% 80%, rgba(40, 93, 80, 0.55), transparent 50%)',
-            }}
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c1c15]/95 via-[#0c1c15]/80 to-[#0c1c15]/60"
           />
           <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-12 lg:py-24">
             <div className="lg:col-span-7">
@@ -512,6 +513,31 @@ export default function LandingPage() {
                 </span>
               ))}
             </div>
+          </div>
+          <div className="mx-auto grid max-w-6xl gap-4 px-5 py-6 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { img: '/images/dish-dosa.jpg', title: 'QR Self-Ordering', sub: 'High-res dish cards with dietary tags & add-ons' },
+              { img: '/images/dish-biryani.jpg', title: 'Live Kitchen Pass', sub: 'Route Hot Line & Grill tickets with prep timers' },
+              { img: '/images/dish-dessert.jpg', title: 'Cafe & Happy Hour', sub: 'Scheduled happy-hour pricing & combo pairings' },
+              { img: '/images/hero-feast.jpg', title: 'Custom Hotel Site', sub: 'Publish /site/your-hotel with direct table booking' },
+            ].map((card, idx) => (
+              <Reveal key={card.title} delayMs={idx * 70}>
+                <article className="group overflow-hidden rounded-xl border border-ink/10 bg-paper transition duration-300 hover:-translate-y-1 hover:shadow-panel">
+                  <div className="overflow-hidden">
+                    <img
+                      src={card.img}
+                      alt={card.title}
+                      loading="lazy"
+                      className="h-36 w-full object-cover transition duration-500 group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="p-3.5">
+                    <b className="block text-xs font-extrabold text-ink">{card.title}</b>
+                    <span className="text-[11px] text-ink/65">{card.sub}</span>
+                  </div>
+                </article>
+              </Reveal>
+            ))}
           </div>
         </section>
 
