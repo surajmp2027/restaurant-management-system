@@ -19,6 +19,10 @@ export interface WebsiteConfig {
   enabled: boolean;
   pattern: WebsitePattern;
   googleLink: string;
+  tagline: string;
+  cuisineType: string;
+  priceRange: string;
+  highlights: string[];
   heroTitle: string;
   heroSubtitle: string;
   heroImageUrl: string;
@@ -26,6 +30,7 @@ export interface WebsiteConfig {
   aboutText: string;
   showMenuSection: boolean;
   featuredCategories: string[];
+  showBookingSection: boolean;
   showGallerySection: boolean;
   galleryImages: WebsiteGalleryImage[];
   showReviewsSection: boolean;
@@ -57,6 +62,15 @@ export function defaultWebsiteConfig(
     enabled: false,
     pattern: 'fine-dining',
     googleLink: '',
+    tagline: 'Crafted fresh daily',
+    cuisineType: 'Signature Kitchen & Dining',
+    priceRange: '₹₹ · Dine-in & Reservations',
+    highlights: [
+      'Freshly prepared to order',
+      'Warm table-side hospitality',
+      'Instant online table booking',
+      'Live kitchen-to-table service',
+    ],
     heroTitle: restaurantName,
     heroSubtitle: 'Freshly prepared dishes, warm hospitality, and effortless table dining.',
     heroImageUrl: '',
@@ -64,6 +78,7 @@ export function defaultWebsiteConfig(
     aboutText: `Welcome to ${restaurantName}. Every dish is crafted to order using fresh ingredients and served straight from our kitchen to your table.`,
     showMenuSection: true,
     featuredCategories: [],
+    showBookingSection: true,
     showGallerySection: true,
     galleryImages: [],
     showReviewsSection: true,

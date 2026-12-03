@@ -35,7 +35,7 @@ const updateWaitlistSchema = z.object({
   status: z.enum(['waiting', 'notified', 'seated', 'cancelled']),
 });
 
-async function getWaitlistExtraMap(restaurantId: string): Promise<Map<string, WaitlistExtra>> {
+export async function getWaitlistExtraMap(restaurantId: string): Promise<Map<string, WaitlistExtra>> {
   const map = new Map<string, WaitlistExtra>();
   try {
     const raw = (await prisma.$runCommandRaw({
@@ -72,7 +72,7 @@ async function getWaitlistExtraMap(restaurantId: string): Promise<Map<string, Wa
   return map;
 }
 
-async function setWaitlistExtra(id: string, extra: WaitlistExtra): Promise<void> {
+export async function setWaitlistExtra(id: string, extra: WaitlistExtra): Promise<void> {
   await prisma.$runCommandRaw({
     update: 'WaitlistEntry',
     updates: [{ q: { _id: { $oid: id } }, u: { $set: JSON.parse(JSON.stringify(extra)) } }],
@@ -84,7 +84,7 @@ function toMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
-function timesOverlap(aFrom: string, aTo: string, bFrom: string, bTo: string): boolean {
+export function timesOverlap(aFrom: string, aTo: string, bFrom: string, bTo: string): boolean {
   if (!hhmmRegex.test(aFrom) || !hhmmRegex.test(aTo) || !hhmmRegex.test(bFrom) || !hhmmRegex.test(bTo)) {
     return true;
   }

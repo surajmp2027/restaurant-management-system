@@ -10,7 +10,9 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { storePushSubscription } from '../lib/push.js';
+import { getHiddenReviewIds, setReviewApproval } from '../lib/reviews.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
+import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import {
   getRestaurantWebsiteConfig,
   sanitizeHttpUrl,
@@ -389,7 +391,8 @@ async function saveMenuImage(req: Request, res: Response, next: NextFunction) {
     });
     if (!item) return res.status(404).json({ error: 'Menu item not found in this hotel.' });
 
-    const imageUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
+    const cleanBuffer = stripImageMetadata(req.file.buffer, detected.mime);
+    const imageUrl = `data:${detected.mime};base64,${cleanBuffer.toString('base64')}`;
     const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { imageUrl } });
     const io = req.app.get('io') as SocketServer;
     const payload = withMongoId(updated);
@@ -647,6 +650,12 @@ router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, re
     ...current,
     pattern: nextPattern,
     googleLink: nextGoogleLink,
+    tagline: body.tagline !== undefined ? String(body.tagline).trim().slice(0, 80) : current.tagline,
+    cuisineType: body.cuisineType !== undefined ? String(body.cuisineType).trim().slice(0, 80) : current.cuisineType,
+    priceRange: body.priceRange !== undefined ? String(body.priceRange).trim().slice(0, 60) : current.priceRange,
+    highlights: Array.isArray(body.highlights)
+      ? body.highlights.map((h) => String(h).trim().slice(0, 80)).filter(Boolean).slice(0, 4)
+      : current.highlights,
     heroTitle: body.heroTitle !== undefined ? String(body.heroTitle).trim().slice(0, 120) : current.heroTitle,
     heroSubtitle: body.heroSubtitle !== undefined ? String(body.heroSubtitle).trim().slice(0, 300) : current.heroSubtitle,
     aboutTitle: body.aboutTitle !== undefined ? String(body.aboutTitle).trim().slice(0, 120) : current.aboutTitle,
@@ -655,6 +664,7 @@ router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, re
     featuredCategories: Array.isArray(body.featuredCategories)
       ? body.featuredCategories.map((c) => String(c).trim()).filter(Boolean)
       : current.featuredCategories,
+    showBookingSection: body.showBookingSection !== undefined ? Boolean(body.showBookingSection) : current.showBookingSection,
     showGallerySection: body.showGallerySection !== undefined ? Boolean(body.showGallerySection) : current.showGallerySection,
     showReviewsSection: body.showReviewsSection !== undefined ? Boolean(body.showReviewsSection) : current.showReviewsSection,
     footerAddress: body.footerAddress !== undefined ? String(body.footerAddress).trim().slice(0, 250) : current.footerAddress,
@@ -691,7 +701,8 @@ router.post('/hotel/website/images', requireHotelManagement, upload.single('imag
   if (!current.enabled) {
     return res.status(403).json({ error: 'Live website is not enabled for this workspace.' });
   }
-  const dataUrl = `data:${detected.mime};base64,${req.file.buffer.toString('base64')}`;
+  const cleanBuffer = stripImageMetadata(req.file.buffer, detected.mime);
+  const dataUrl = `data:${detected.mime};base64,${cleanBuffer.toString('base64')}`;
   const target = String(req.body.target || 'gallery');
   const caption = String(req.body.caption || '').trim().slice(0, 120);
 
@@ -730,6 +741,66 @@ router.delete('/hotel/website/images/:imageId', requireHotelManagement, asyncRou
   const io = req.app.get('io') as SocketServer;
   io.to(publicSiteRoom(restaurant.id)).emit('site:updated', next);
   return res.json({ website: next });
+}));
+
+router.get('/hotel/reviews', requireHotelManagement, asyncRoute(async (req, res) => {
+  const [reviews, hiddenIds] = await Promise.all([
+    prisma.review.findMany({
+      where: { restaurantId: req.auth!.restaurantId },
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+        table: { select: { label: true } },
+      },
+    }),
+    getHiddenReviewIds(req.auth!.restaurantId),
+  ]);
+  return res.json({
+    reviews: reviews.map((r) => ({
+      id: r.id,
+      rating: r.rating,
+      comment: r.comment,
+      tableLabel: r.table?.label || 'Table',
+      approved: !hiddenIds.has(r.id),
+      createdAt: r.createdAt,
+    })),
+  });
+}));
+
+router.patch('/hotel/reviews/:id', requireHotelManagement, asyncRoute(async (req, res) => {
+  if (!['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(req.auth!.role)) {
+    return res.status(403).json({ error: 'Manager or admin access is required to moderate reviews.' });
+  }
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Review not found.' });
+  const existing = await prisma.review.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+    select: { id: true, rating: true, comment: true, createdAt: true },
+  });
+  if (!existing) return res.status(404).json({ error: 'Review not found.' });
+
+  const approved = Boolean(req.body.approved);
+  await setReviewApproval(existing.id, approved);
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: approved ? 'review.approved' : 'review.hidden',
+    targetType: 'Review',
+    targetId: existing.id,
+    details: `${existing.rating}★ review ${approved ? 'approved for' : 'hidden from'} public website`,
+  });
+  (req.app.get('io') as SocketServer).to(publicSiteRoom(req.auth!.restaurantId)).emit('review:moderated', {
+    id: existing.id,
+    approved,
+    review: approved ? existing : undefined,
+  });
+  return res.json({ id: existing.id, approved });
 }));
 
 export default router;

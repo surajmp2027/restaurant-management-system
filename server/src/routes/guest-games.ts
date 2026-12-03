@@ -1,11 +1,15 @@
 import { randomInt } from 'node:crypto';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { GameInvite } from '@prisma/client';
 import type { Server as SocketServer } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
+import { enumerationGuard, recordInvalidTableLookup } from '../lib/enumeration-guard.js';
 import { isValidObjectId, param } from '../lib/serializers.js';
 import { tableRoom } from '../realtime/socket.js';
+
+const gamesTablesLimiter = rateLimit({ windowMs: 60 * 1000, limit: 25, standardHeaders: 'draft-8', legacyHeaders: false });
 
 const questionBanks: Record<string, Array<{ prompt: string; choices: string[]; answer: number }>> = {
   'quick-trivia': [
@@ -96,9 +100,12 @@ router.get('/tables/:code/games/leaderboard', asyncRoute(async (req, res) => {
   return res.json({ leaderboard });
 }));
 
-router.get('/tables/:code/games/tables', asyncRoute(async (req, res) => {
+router.get('/tables/:code/games/tables', gamesTablesLimiter, enumerationGuard, asyncRoute(async (req, res) => {
   const table = await prisma.table.findUnique({ where: { publicCode: param(req.params.code) } });
-  if (!table) return res.status(404).json({ error: 'Your table QR code is not valid.' });
+  if (!table) {
+    recordInvalidTableLookup(req);
+    return res.status(404).json({ error: 'Your table QR code is not valid.' });
+  }
 
   const others = await prisma.table.findMany({
     where: { restaurantId: table.restaurantId, id: { not: table.id } },

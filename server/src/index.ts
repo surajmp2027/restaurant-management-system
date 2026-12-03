@@ -95,7 +95,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   }
   return next();
 });
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '128kb' }));
 app.use(sanitizeRequest);
 app.use('/api', requestLogger);
 
@@ -124,6 +124,12 @@ app.use('/api/public', guestGameRouter);
 app.use('/api/public', publicRouter);
 app.use('/api', authRouter);
 
+app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 app.use('/api', authenticate);
 app.use('/api', hotelAdminRouter);
 app.use('/api/tables', tablesRouter);

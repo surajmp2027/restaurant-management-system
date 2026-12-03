@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { effectiveMenuPrice, isWithinTimeWindow, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { isValidObjectId, param, withMongoId } from '../lib/serializers.js';
 import { formatZodError } from '../lib/validate.js';
+import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import { sanitizeValue } from '../middleware/security.js';
 
 describe('menu-pricing', () => {
@@ -52,5 +53,48 @@ describe('serializers & validation', () => {
   it('strips NoSQL operator and prototype-pollution keys', () => {
     const malicious = JSON.parse('{"email":{"$ne":null},"a.b":"x","__proto__":{"admin":true},"ok":"yes"}');
     expect(sanitizeValue(malicious)).toEqual({ email: {}, ok: 'yes' });
+  });
+});
+
+describe('stripImageMetadata', () => {
+  it('strips APP1 EXIF and COM segments from JPEG while preserving SOS/EOI', () => {
+    // SOI + APP1(Exif GPS) + COM + SOS + scan data + EOI
+    const soi = Buffer.from([0xff, 0xd8]);
+    const app1Payload = Buffer.from('Exif\0\0GPS_LAT_12.97', 'ascii');
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, app1Payload.length + 2]), app1Payload]);
+    const comPayload = Buffer.from('Camera comment', 'ascii');
+    const com = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, comPayload.length + 2]), comPayload]);
+    const sos = Buffer.from([0xff, 0xda, 0x00, 0x04, 0x01, 0x00, 0x11, 0x22, 0xff, 0xd9]);
+    const jpeg = Buffer.concat([soi, app1, com, sos]);
+
+    const cleaned = stripImageMetadata(jpeg, 'image/jpeg');
+    expect(cleaned.includes(Buffer.from('Exif'))).toBe(false);
+    expect(cleaned.includes(Buffer.from('Camera comment'))).toBe(false);
+    expect(cleaned.subarray(0, 2)).toEqual(soi);
+    expect(cleaned.includes(Buffer.from([0xff, 0xda]))).toBe(true);
+  });
+
+  it('strips eXIf and tEXt chunks from PNG while preserving IHDR/IDAT/IEND', () => {
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const makeChunk = (type: string, data: Buffer) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+    };
+    const png = Buffer.concat([
+      sig,
+      makeChunk('IHDR', Buffer.alloc(13)),
+      makeChunk('eXIf', Buffer.from('GPS_INFO')),
+      makeChunk('tEXt', Buffer.from('Author\0Secret')),
+      makeChunk('IDAT', Buffer.from([1, 2, 3])),
+      makeChunk('IEND', Buffer.alloc(0)),
+    ]);
+
+    const cleaned = stripImageMetadata(png, 'image/png');
+    expect(cleaned.includes(Buffer.from('eXIf'))).toBe(false);
+    expect(cleaned.includes(Buffer.from('tEXt'))).toBe(false);
+    expect(cleaned.includes(Buffer.from('IHDR'))).toBe(true);
+    expect(cleaned.includes(Buffer.from('IDAT'))).toBe(true);
+    expect(cleaned.includes(Buffer.from('IEND'))).toBe(true);
   });
 });

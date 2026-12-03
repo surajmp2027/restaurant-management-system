@@ -519,20 +519,20 @@ export function Workspace() {
                 (!currentUser?.permissions || currentUser.permissions.includes(name)),
             )
             .map(({ name, icon: Icon, key }) => (
-            <button
-              key={name}
-              onClick={() => setView(name)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${view === name ? "bg-ink text-white" : "text-ink/65 hover:bg-paper hover:text-ink"}`}
-            >
-              <Icon size={18} strokeWidth={1.8} />
-              {name === "Inventory" || name === "Website" ? name : t(key)}
-              {name === "Kitchen" && activeKitchenCount > 0 && (
-                <span className="ml-auto rounded-full bg-coral px-2 py-0.5 text-[10px] text-white">
-                  {activeKitchenCount}
-                </span>
-              )}
-            </button>
-          ))}
+              <button
+                key={name}
+                onClick={() => setView(name)}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${view === name ? "bg-ink text-white" : "text-ink/65 hover:bg-paper hover:text-ink"}`}
+              >
+                <Icon size={18} strokeWidth={1.8} />
+                {name === "Inventory" || name === "Website" ? name : t(key)}
+                {name === "Kitchen" && activeKitchenCount > 0 && (
+                  <span className="ml-auto rounded-full bg-coral px-2 py-0.5 text-[10px] text-white">
+                    {activeKitchenCount}
+                  </span>
+                )}
+              </button>
+            ))}
         </nav>
         <button
           type="button"
@@ -572,10 +572,10 @@ export function Workspace() {
             <b>{view}</b>
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden items-center gap-2 text-xs font-semibold text-moss sm:flex">
+            {/* <span className="hidden items-center gap-2 text-xs font-semibold text-moss sm:flex">
               <i className="h-2 w-2 rounded-full bg-moss" />
               Service running
-            </span>
+            </span> */}
             <button
               aria-label="Toggle dark mode"
               onClick={toggleTheme}
@@ -830,15 +830,15 @@ export function Workspace() {
                 (!currentUser?.permissions || currentUser.permissions.includes(name)),
             )
             .map(({ name, icon: Icon, key }) => (
-            <button
-              key={name}
-              onClick={() => setView(name)}
-              className={`flex min-w-[68px] flex-col items-center gap-1 px-2 py-2 text-[10px] font-semibold ${view === name ? "text-moss" : "text-ink/50"}`}
-            >
-              <Icon size={18} />
-              {name === "Inventory" || name === "Website" ? name : t(key)}
-            </button>
-          ))}
+              <button
+                key={name}
+                onClick={() => setView(name)}
+                className={`flex min-w-[68px] flex-col items-center gap-1 px-2 py-2 text-[10px] font-semibold ${view === name ? "text-moss" : "text-ink/50"}`}
+              >
+                <Icon size={18} />
+                {name === "Inventory" || name === "Website" ? name : t(key)}
+              </button>
+            ))}
         </div>
       </nav>
     </div>
@@ -1285,11 +1285,10 @@ function OrderList({
           {hasOwnAssignments && (
             <button
               onClick={() => setShowAllTables((v) => !v)}
-              className={`rounded-md border px-3 py-2 text-xs font-bold ${
-                !showAllTables
+              className={`rounded-md border px-3 py-2 text-xs font-bold ${!showAllTables
                   ? "border-moss bg-leaf text-moss"
                   : "border-ink/15 text-ink/65 hover:bg-paper"
-              }`}
+                }`}
             >
               {showAllTables ? "My tables" : "My tables · Show all"}
             </button>
@@ -1438,8 +1437,7 @@ function OrderList({
                   const linesHtml = (selectedOrder.rawItems || [])
                     .map(
                       (i) =>
-                        `<div style="margin:6px 0;"><b>${i.quantity}x ${i.name}</b>${
-                          i.options?.length ? `<div style="font-size:11px;color:#555;">${i.options.map((o) => o.name).join(", ")}</div>` : ""
+                        `<div style="margin:6px 0;"><b>${i.quantity}x ${i.name}</b>${i.options?.length ? `<div style="font-size:11px;color:#555;">${i.options.map((o) => o.name).join(", ")}</div>` : ""
                         }${i.notes ? `<div style="font-size:11px;font-style:italic;">Note: ${i.notes}</div>` : ""}</div>`,
                     )
                     .join("");
@@ -1586,39 +1584,39 @@ function WorkspaceLogin({
             Sign in to your restaurant workspace.
           </p>
           <>
-              <label className="mb-3 block text-[10px] font-bold">
-                Workspace
-                <input
-                  list="saved-workspaces"
-                  value={workspaceSlug}
-                  onChange={(event) =>
-                    setWorkspaceSlug(
-                      event.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9-]/g, "-"),
-                    )
-                  }
-                  placeholder="Select or enter workspace slug"
-                  className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
-                />
-                <datalist id="saved-workspaces">
-                  {savedWorkspaces.map((slug) => (
-                    <option key={slug} value={slug} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="mb-3 block text-[10px] font-bold">
-                Your role
-                <select
-                  value={role}
-                  onChange={(event) => setRole(event.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs font-medium"
-                >
-                  <option>Restaurant admin</option>
-                  <option>Staff member</option>
-                </select>
-              </label>
-            </>
+            <label className="mb-3 block text-[10px] font-bold">
+              Workspace
+              <input
+                list="saved-workspaces"
+                value={workspaceSlug}
+                onChange={(event) =>
+                  setWorkspaceSlug(
+                    event.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9-]/g, "-"),
+                  )
+                }
+                placeholder="Select or enter workspace slug"
+                className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
+              />
+              <datalist id="saved-workspaces">
+                {savedWorkspaces.map((slug) => (
+                  <option key={slug} value={slug} />
+                ))}
+              </datalist>
+            </label>
+            <label className="mb-3 block text-[10px] font-bold">
+              Your role
+              <select
+                value={role}
+                onChange={(event) => setRole(event.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs font-medium"
+              >
+                <option>Restaurant admin</option>
+                <option>Staff member</option>
+              </select>
+            </label>
+          </>
           <label className="mb-3 block text-[10px] font-bold">
             Email address
             <input

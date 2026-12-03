@@ -1,36 +1,27 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Globe, ImagePlus, Save, Trash2 } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, Globe, ImagePlus, Monitor, Save, Smartphone, Star, Trash2 } from 'lucide-react';
 import { apiFetch, apiUpload } from '../api';
-import { WebsitePatternPicker, type WebsitePattern } from '../websitePatterns';
+import { HotelWebsiteView, type SiteMenuItem, type WebsiteConfig } from '../site/HotelWebsite';
+import { WebsitePatternPicker } from '../websitePatterns';
 
-type GalleryImage = { id: string; url: string; caption: string };
-type WebsiteConfig = {
-  enabled: boolean;
-  pattern: WebsitePattern;
-  googleLink: string;
-  heroTitle: string;
-  heroSubtitle: string;
-  heroImageUrl: string;
-  aboutTitle: string;
-  aboutText: string;
-  showMenuSection: boolean;
-  featuredCategories: string[];
-  showGallerySection: boolean;
-  galleryImages: GalleryImage[];
-  showReviewsSection: boolean;
-  footerAddress: string;
-  footerPhone: string;
-  footerEmail: string;
-  footerHours: string;
-  footerNote: string;
-  instagramUrl: string;
-  facebookUrl: string;
+type AdminReview = {
+  id: string;
+  rating: number;
+  comment: string;
+  tableLabel: string;
+  approved: boolean;
+  createdAt: string;
 };
 
 export default function WebsiteManagement({ notify }: { notify: (msg: string) => void }) {
   const [slug, setSlug] = useState('');
+  const [restaurantName, setRestaurantName] = useState('');
   const [categories, setCategories] = useState<string[]>([]);
   const [config, setConfig] = useState<WebsiteConfig | null>(null);
+  const [previewMenu, setPreviewMenu] = useState<SiteMenuItem[]>([]);
+  const [reviews, setReviews] = useState<AdminReview[]>([]);
+  const [showPreview, setShowPreview] = useState(true);
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -41,13 +32,20 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
   const load = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch<{ slug: string; website: WebsiteConfig; categories: string[] }>(
-        '/hotel/website',
-        { token },
-      );
+      const [res, menuRes, reviewRes] = await Promise.all([
+        apiFetch<{ slug: string; restaurantName?: string; website: WebsiteConfig; categories: string[] }>(
+          '/hotel/website',
+          { token },
+        ),
+        apiFetch<{ items?: SiteMenuItem[] }>('/menu', { token }).catch(() => ({ items: [] as SiteMenuItem[] })),
+        apiFetch<{ reviews?: AdminReview[] }>('/hotel/reviews', { token }).catch(() => ({ reviews: [] as AdminReview[] })),
+      ]);
       setSlug(res.slug);
+      setRestaurantName(res.restaurantName || res.website.heroTitle || 'Our Restaurant');
       setConfig(res.website);
       setCategories(res.categories || []);
+      setPreviewMenu((menuRes.items || []).filter((m) => m.isAvailable !== false));
+      setReviews(reviewRes.reviews || []);
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load website settings.');
@@ -65,10 +63,11 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
     setSaving(true);
     setError('');
     try {
+      const { heroImageUrl: _hero, galleryImages: _gallery, ...editableFields } = config;
       const res = await apiFetch<{ website: WebsiteConfig }>('/hotel/website', {
         method: 'PATCH',
         token,
-        body: config,
+        body: editableFields,
       });
       setConfig(res.website);
       notify('Live website updated');
@@ -114,6 +113,20 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
     }
   };
 
+  const toggleReviewApproval = async (review: AdminReview) => {
+    try {
+      const res = await apiFetch<{ id: string; approved: boolean }>(`/hotel/reviews/${review.id}`, {
+        method: 'PATCH',
+        token,
+        body: { approved: !review.approved },
+      });
+      setReviews((cur) => cur.map((r) => (r.id === review.id ? { ...r, approved: res.approved } : r)));
+      notify(res.approved ? 'Review published to website' : 'Review hidden from website');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update review status.');
+    }
+  };
+
   if (loading) return <p className="rounded-xl bg-white p-8 text-center text-xs text-ink/50">Loading website settings…</p>;
   if (!config) return <p className="rounded-xl bg-orange-50 p-6 text-xs text-coral">{error || 'Website unavailable.'}</p>;
 
@@ -140,7 +153,15 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPreview((v) => !v)}
+            className="flex items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3.5 py-2 text-xs font-bold hover:bg-paper"
+          >
+            {showPreview ? <EyeOff size={13} /> : <Eye size={13} />}
+            {showPreview ? 'Hide live preview' : 'Show live preview'}
+          </button>
           {config.enabled && slug && (
             <a
               href={`/site/${slug}`}
@@ -163,6 +184,9 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
 
       {error && <p role="alert" className="rounded-lg bg-orange-50 p-3 text-xs text-coral">{error}</p>}
 
+      <div className={showPreview ? 'grid items-start gap-5 xl:grid-cols-[1fr_480px]' : 'space-y-5'}>
+        <div className="space-y-5">
+
       <section className="rounded-xl border border-ink/10 bg-white p-5 shadow-panel">
         <h2 className="m-0 text-sm font-bold">Website pattern</h2>
         <p className="mb-3 mt-1 text-xs text-ink/55">Switch the visual theme of your public hotel website anytime.</p>
@@ -174,7 +198,44 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
 
       <section className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-ink/10 bg-white p-5 shadow-panel">
-          <h2 className="m-0 text-sm font-bold">Hero &amp; Story sections</h2>
+          <h2 className="m-0 text-sm font-bold">Hero, Brand &amp; Story</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              label="Tagline badge"
+              value={config.tagline || ''}
+              onChange={(v) => setConfig({ ...config, tagline: v })}
+              placeholder="Crafted fresh daily"
+            />
+            <Field
+              label="Cuisine & style"
+              value={config.cuisineType || ''}
+              onChange={(v) => setConfig({ ...config, cuisineType: v })}
+              placeholder="Modern Indian & Grill"
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              label="Price range / dining note"
+              value={config.priceRange || ''}
+              onChange={(v) => setConfig({ ...config, priceRange: v })}
+              placeholder="₹₹ · Dine-in & Reservations"
+            />
+            <Field
+              label="Highlights (comma-separated, max 4)"
+              value={(config.highlights || []).join(', ')}
+              onChange={(v) =>
+                setConfig({
+                  ...config,
+                  highlights: v
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .slice(0, 4),
+                })
+              }
+              placeholder="Farm-to-table, Chef specials, Instant booking"
+            />
+          </div>
           <Field
             label="Hero headline"
             value={config.heroTitle}
@@ -246,6 +307,14 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
                 onChange={(e) => setConfig({ ...config, showMenuSection: e.target.checked })}
               />
               Show live menu section
+            </label>
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={config.showBookingSection !== false}
+                onChange={(e) => setConfig({ ...config, showBookingSection: e.target.checked })}
+              />
+              Show online table booking form
             </label>
             <label className="flex items-center gap-2 text-xs font-semibold">
               <input
@@ -380,6 +449,99 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
           />
         </div>
       </section>
+
+      {/* Guest Review Moderation */}
+      <section className="rounded-xl border border-ink/10 bg-white p-5 shadow-panel">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="m-0 text-sm font-bold">Guest review moderation</h2>
+            <p className="mb-0 mt-1 text-xs text-ink/55">
+              Hide inappropriate or spam reviews from <code>/site/{slug}</code> immediately. Public visitors never see table numbers.
+            </p>
+          </div>
+          <span className="rounded-full bg-paper px-2.5 py-1 text-[10px] font-bold text-ink/65">
+            {reviews.filter((r) => r.approved).length} / {reviews.length} visible
+          </span>
+        </div>
+        {reviews.length === 0 ? (
+          <p className="rounded-lg bg-paper p-4 text-center text-xs text-ink/55">No guest reviews submitted yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {reviews.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ink/10 p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-500">
+                      <Star size={12} className="fill-amber-400" /> {r.rating}/5
+                    </span>
+                    <span className="text-[10px] font-semibold text-ink/50">{r.tableLabel}</span>
+                    <span className="text-[10px] text-ink/40">{new Date(r.createdAt).toLocaleDateString()}</span>
+                  </div>
+                  <p className="mb-0 mt-1 text-xs text-ink/80">{r.comment || 'No written comment.'}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void toggleReviewApproval(r)}
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold ${
+                    r.approved
+                      ? 'bg-leaf text-moss hover:opacity-85'
+                      : 'bg-orange-50 text-coral hover:opacity-85'
+                  }`}
+                >
+                  {r.approved ? 'Visible · Hide' : 'Hidden · Approve'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+        </div>
+
+        {showPreview && (
+          <aside className="sticky top-20 overflow-hidden rounded-2xl border border-ink/15 bg-white shadow-panel">
+            <div className="flex items-center justify-between border-b border-ink/10 px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-moss" />
+                <b className="text-xs">Live preview</b>
+                <span className="text-[10px] text-ink/45">Updates as you edit</span>
+              </div>
+              <div className="flex items-center gap-1 rounded-lg bg-paper p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewDevice('desktop')}
+                  aria-label="Desktop preview"
+                  className={`rounded-md p-1.5 ${previewDevice === 'desktop' ? 'bg-white shadow-sm' : 'text-ink/50'}`}
+                >
+                  <Monitor size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDevice('mobile')}
+                  aria-label="Mobile preview"
+                  className={`rounded-md p-1.5 ${previewDevice === 'mobile' ? 'bg-white shadow-sm' : 'text-ink/50'}`}
+                >
+                  <Smartphone size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="max-h-[78vh] overflow-y-auto bg-paper/40 p-2">
+              <div
+                className={`mx-auto overflow-hidden rounded-xl border border-ink/10 shadow-sm transition-all ${
+                  previewDevice === 'mobile' ? 'max-w-[360px]' : 'w-full'
+                }`}
+              >
+                <HotelWebsiteView
+                  restaurant={{ id: 'preview', name: restaurantName || config.heroTitle, slug }}
+                  website={config}
+                  menu={previewMenu}
+                  reviews={reviews.filter((r) => r.approved)}
+                  previewMode
+                />
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

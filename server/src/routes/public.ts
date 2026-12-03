@@ -5,14 +5,16 @@ import type { Server as SocketServer } from 'socket.io';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
+import { enumerationGuard, recordInvalidTableLookup } from '../lib/enumeration-guard.js';
 import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
+import { getHiddenReviewIds } from '../lib/reviews.js';
 import { resolveAssignedStaffIdsForTable } from '../lib/staff-permissions.js';
 import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { getRestaurantWebsiteConfig } from '../lib/website-config.js';
 import { recordAudit } from '../lib/audit.js';
-import { getActiveTableReservation } from './waitlist.js';
+import { getActiveTableReservation, getWaitlistExtraMap, setWaitlistExtra, timesOverlap, type WaitlistExtra } from './waitlist.js';
 import { publicSiteRoom, restaurantRoom, tableRoom } from '../realtime/socket.js';
 
 const router = Router();
@@ -20,6 +22,56 @@ const publicTable = (code: string | string[] | undefined) => prisma.table.findUn
 const orderLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false });
 const callStaffLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
 const reviewLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false });
+const siteReadLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
+const tableReadLimiter = rateLimit({ windowMs: 60 * 1000, limit: 40, standardHeaders: 'draft-8', legacyHeaders: false });
+const reservationLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-8', legacyHeaders: false });
+
+/** Strict public DTO projection — never leaks recipe, costPerUnit, station, or restaurantId. */
+function toPublicMenuItem(
+  item: {
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    price: number;
+    happyHourPrice: number | null;
+    availableFrom: string;
+    availableTo: string;
+    isCombo: boolean;
+    prepMinutes: number;
+    dietary: string[];
+    allergens: string[];
+    spiceLevel: string;
+    portion: string;
+    options: Array<{ name: string; choices: Array<{ name: string; priceDelta: number }> }>;
+    pairedItemIds: string[];
+    isAvailable: boolean;
+    imageUrl: string;
+  },
+  now = new Date(),
+) {
+  const { effectivePrice, isHappyHour } = effectiveMenuPrice(item, now);
+  return {
+    _id: item.id,
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    category: item.category,
+    price: item.price,
+    effectivePrice,
+    isHappyHour,
+    isCombo: item.isCombo,
+    prepMinutes: item.prepMinutes,
+    dietary: item.dietary,
+    allergens: item.allergens,
+    spiceLevel: item.spiceLevel,
+    portion: item.portion,
+    options: item.options,
+    pairedItemIds: item.pairedItemIds,
+    isAvailable: item.isAvailable,
+    imageUrl: item.imageUrl,
+  };
+}
 
 const orderOptionSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -47,9 +99,12 @@ const sharedCartSchema = z.object({
   notes: z.string().max(240).default(''),
 });
 
-router.get('/tables/:code', asyncRoute(async (req, res) => {
+router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
-  if (!table) return res.status(404).json({ error: 'This table link is not valid.' });
+  if (!table) {
+    recordInvalidTableLookup(req);
+    return res.status(404).json({ error: 'This table link is not valid.' });
+  }
 
   const [restaurant, rawMenu] = await Promise.all([
     prisma.restaurant.findUnique({
@@ -62,14 +117,7 @@ router.get('/tables/:code', asyncRoute(async (req, res) => {
   ]);
 
   const now = new Date();
-  const menu = rawMenu.map((item) => {
-    const { effectivePrice, isHappyHour } = effectiveMenuPrice(item, now);
-    return {
-      ...withMongoId(item),
-      effectivePrice,
-      isHappyHour,
-    };
-  });
+  const menu = rawMenu.map((item) => toPublicMenuItem(item, now));
 
   // Smart recommendations: combos, drinks/desserts, or explicitly paired items
   const recommendations = menu
@@ -473,7 +521,23 @@ router.post('/tables/:code/reviews', reviewLimiter, asyncRoute(async (req, res) 
   return res.status(201).json({ ok: true });
 }));
 
-router.get('/site/:slug', asyncRoute(async (req, res) => {
+const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+const publicReservationSchema = z.object({
+  guestName: z.string().trim().min(1, 'Name is required').max(80),
+  phone: z.string().trim().min(6, 'Phone number is required').max(30),
+  partySize: z.coerce.number().int().min(1).max(20),
+  reservedFrom: z.string().trim().regex(hhmmRegex, 'Select a valid start time (HH:MM).'),
+  reservedTo: z.string().trim().optional().default(''),
+  notes: z.string().trim().max(200).default(''),
+});
+
+function addMinutesToHHMM(hhmm: string, mins: number): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const total = Math.min(23 * 60 + 59, h * 60 + m + mins);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+router.get('/site/:slug', siteReadLimiter, asyncRoute(async (req, res) => {
   const slug = param(req.params.slug).toLowerCase().trim();
   const restaurant = await prisma.restaurant.findUnique({
     where: { slug },
@@ -486,7 +550,7 @@ router.get('/site/:slug', asyncRoute(async (req, res) => {
   if (!website.enabled) {
     return res.status(404).json({ error: 'Live website is not enabled for this hotel.' });
   }
-  const [menuItems, reviews] = await Promise.all([
+  const [menuItems, rawReviews, hiddenReviewIds] = await Promise.all([
     prisma.menuItem.findMany({
       where: { restaurantId: restaurant.id, isAvailable: true },
       orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -494,20 +558,110 @@ router.get('/site/:slug', asyncRoute(async (req, res) => {
     prisma.review.findMany({
       where: { restaurantId: restaurant.id },
       orderBy: { createdAt: 'desc' },
-      take: 30,
+      take: 40,
       select: { id: true, rating: true, comment: true, createdAt: true },
     }),
+    getHiddenReviewIds(restaurant.id),
   ]);
   const now = new Date();
-  const menu = menuItems.map((item) => {
-    const pricing = effectiveMenuPrice(item, now);
-    return { ...withMongoId(item), ...pricing };
-  });
+  const menu = menuItems.map((item) => toPublicMenuItem(item, now));
+  const reviews = rawReviews.filter((r) => !hiddenReviewIds.has(r.id)).slice(0, 30);
   return res.json({
     restaurant: { id: restaurant.id, name: restaurant.name, slug: restaurant.slug, city: restaurant.city, country: restaurant.country },
     website,
     menu,
     reviews,
+  });
+}));
+
+router.post('/site/:slug/reservations', reservationLimiter, validateBody(publicReservationSchema), asyncRoute(async (req, res) => {
+  const slug = param(req.params.slug).toLowerCase().trim();
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { slug },
+    select: { id: true, name: true, status: true },
+  });
+  if (!restaurant || restaurant.status === 'suspended') {
+    return res.status(404).json({ error: 'This restaurant website is not available.' });
+  }
+  const website = await getRestaurantWebsiteConfig(restaurant.id, restaurant.name);
+  if (!website.enabled) {
+    return res.status(404).json({ error: 'Online booking is not enabled for this restaurant.' });
+  }
+
+  const { guestName, phone, partySize, reservedFrom, notes } = req.body as z.infer<typeof publicReservationSchema>;
+  const reservedTo = req.body.reservedTo && hhmmRegex.test(req.body.reservedTo)
+    ? String(req.body.reservedTo)
+    : addMinutesToHHMM(reservedFrom, 90);
+  if (reservedTo <= reservedFrom) {
+    return res.status(400).json({ error: 'End time must be after start time.' });
+  }
+
+  const [tables, existingEntries, extraMap] = await Promise.all([
+    prisma.table.findMany({
+      where: { restaurantId: restaurant.id, seats: { gte: partySize } },
+      select: { id: true, label: true, seats: true },
+      orderBy: { seats: 'asc' },
+    }),
+    prisma.waitlistEntry.findMany({
+      where: { restaurantId: restaurant.id, status: { in: ['waiting', 'notified'] } },
+      select: { id: true },
+    }),
+    getWaitlistExtraMap(restaurant.id),
+  ]);
+
+  const activeIds = new Set(existingEntries.map((e) => e.id));
+  const chosenTable = tables.find((tbl) => {
+    for (const [entryId, ext] of extraMap) {
+      if (!activeIds.has(entryId)) continue;
+      if (ext.tableId === tbl.id && ext.isReservation && timesOverlap(reservedFrom, reservedTo, ext.reservedFrom, ext.reservedTo)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (!chosenTable) {
+    return res.status(409).json({
+      error: 'All tables for this party size are already pre-booked during that time slot. Please choose another time.',
+    });
+  }
+
+  const entry = await prisma.waitlistEntry.create({
+    data: {
+      restaurantId: restaurant.id,
+      guestName,
+      phone,
+      partySize,
+      notes: notes ? `[Website] ${notes}` : '[Website booking]',
+    },
+  });
+  const extra: WaitlistExtra = {
+    tableId: chosenTable.id,
+    tableLabel: chosenTable.label,
+    reservedFrom,
+    reservedTo,
+    isReservation: true,
+  };
+  await setWaitlistExtra(entry.id, extra);
+
+  const payload = { ...withMongoId(entry), ...extra };
+  (req.app.get('io') as SocketServer).to(restaurantRoom(restaurant.id)).emit('waitlist:updated', payload);
+  await sendPushToRestaurant(restaurant.id, {
+    title: 'New website table booking',
+    body: `${guestName} (${partySize} guests) booked ${chosenTable.label} for ${reservedFrom}–${reservedTo}.`,
+    data: { waitlistId: entry.id },
+  });
+
+  return res.status(201).json({
+    ok: true,
+    reservation: {
+      id: entry.id,
+      guestName: entry.guestName,
+      partySize: entry.partySize,
+      tableLabel: chosenTable.label,
+      reservedFrom,
+      reservedTo,
+    },
   });
 }));
 
