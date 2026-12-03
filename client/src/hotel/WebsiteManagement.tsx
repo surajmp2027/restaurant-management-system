@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, Globe, ImagePlus, Monitor, Plus, Save, Smartphone, Star, Trash2 } from 'lucide-react';
 import { apiFetch, apiUpload } from '../api';
+import ConfirmModal from '../components/ConfirmModal';
+import { CopyButton } from '../components/SiteUtilities';
 import {
   DEFAULT_SECTION_ORDER,
   HotelWebsiteView,
@@ -33,6 +35,7 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [galleryCaption, setGalleryCaption] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState<{ type: 'image' | 'section'; id: string; label: string } | null>(null);
   const [error, setError] = useState('');
   const token = localStorage.getItem('websone-token') || '';
 
@@ -224,9 +227,10 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
                 {config.enabled ? 'Live' : 'Disabled by platform admin'}
               </span>
             </div>
-            <p className="m-0 text-xs text-ink/55">
-              URL: <code>/site/{slug}</code>
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink/55">
+              <span>URL: <code>/site/{slug}</code></span>
+              {slug && <CopyButton value={`${window.location.origin}/site/${slug}`} label="Copy URL" />}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -432,7 +436,7 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
                       {custom && (
                         <button
                           type="button"
-                          onClick={() => removeCustomSection(custom.id)}
+                          onClick={() => setConfirmRemove({ type: 'section', id: custom.id, label: custom.title || 'this custom section' })}
                           aria-label={`Delete ${custom.title}`}
                           className="rounded border border-ink/10 p-1 text-coral hover:bg-orange-50"
                         >
@@ -743,6 +747,19 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
           </aside>
         )}
       </div>
+      <ConfirmModal
+        open={Boolean(confirmRemove)}
+        title={confirmRemove?.type === 'section' ? 'Delete custom section?' : 'Remove image?'}
+        message={`Are you sure you want to remove "${confirmRemove?.label || ''}"?`}
+        confirmLabel="Remove"
+        onCancel={() => setConfirmRemove(null)}
+        onConfirm={() => {
+          if (!confirmRemove) return;
+          if (confirmRemove.type === 'section') removeCustomSection(confirmRemove.id);
+          else void removeImage(confirmRemove.id);
+          setConfirmRemove(null);
+        }}
+      />
     </div>
   );
 }

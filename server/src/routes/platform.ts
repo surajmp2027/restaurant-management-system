@@ -537,4 +537,57 @@ router.get('/export/hotels.xlsx', asyncRoute(async (_req, res) => {
   return res.send(Buffer.from(buffer));
 }));
 
+router.get('/leads', asyncRoute(async (_req, res) => {
+  const raw = (await prisma.$runCommandRaw({
+    find: 'PlatformLead',
+    sort: { createdAt: -1 },
+    limit: 100,
+  })) as {
+    cursor?: {
+      firstBatch?: Array<{
+        _id?: { $oid?: string };
+        leadId?: string;
+        restaurantName?: string;
+        contactName?: string;
+        email?: string;
+        phone?: string;
+        city?: string;
+        plan?: string;
+        notes?: string;
+        utm?: Record<string, string>;
+        status?: string;
+        createdAt?: string;
+      }>;
+    };
+  };
+  const leads = (raw?.cursor?.firstBatch || []).map((doc) => ({
+    id: doc._id?.$oid || doc.leadId || '',
+    restaurantName: doc.restaurantName || '',
+    contactName: doc.contactName || '',
+    email: doc.email || '',
+    phone: doc.phone || '',
+    city: doc.city || '',
+    plan: doc.plan || '30-Day Free Trial',
+    notes: doc.notes || '',
+    utm: doc.utm || {},
+    status: doc.status || 'new',
+    createdAt: doc.createdAt || '',
+  }));
+  return res.json({ leads });
+}));
+
+const updateLeadSchema = z.object({
+  status: z.enum(['new', 'contacted', 'provisioned', 'archived']),
+});
+
+router.patch('/leads/:id', validateBody(updateLeadSchema), asyncRoute(async (req, res) => {
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Lead not found.' });
+  await prisma.$runCommandRaw({
+    update: 'PlatformLead',
+    updates: [{ q: { _id: { $oid: id } }, u: { $set: { status: req.body.status } } }],
+  });
+  return res.json({ id, status: req.body.status });
+}));
+
 export default router;

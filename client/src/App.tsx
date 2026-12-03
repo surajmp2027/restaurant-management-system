@@ -564,7 +564,7 @@ export function Workspace() {
           <ChevronDown size={15} />
         </button>
       </aside>
-      <main className="min-w-0 flex-1 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto">
+      <main id="main-content" className="min-w-0 flex-1 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto">
         <header className="sticky top-0 z-20 flex h-[68px] shrink-0 items-center justify-between border-b border-ink/10 bg-white px-5 sm:px-8">
           <div className="flex items-center gap-2 text-sm">
             <span className="text-ink/45">Hotel workspace</span>

@@ -83,6 +83,21 @@ export default function PlatformApp() {
     invoices: Invoice[];
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [leads, setLeads] = useState<
+    Array<{
+      id: string;
+      restaurantName: string;
+      contactName: string;
+      email: string;
+      phone: string;
+      city: string;
+      plan: string;
+      utm?: Record<string, string>;
+      status: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [selectedLead, setSelectedLead] = useState<(typeof leads)[number] | null>(null);
   const [showOnboard, setShowOnboard] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -93,12 +108,14 @@ export default function PlatformApp() {
     window.setTimeout(() => setMessage(""), 3000);
   };
   const load = async (activeToken = token) => {
-    const [stats, directory] = await Promise.all([
+    const [stats, directory, leadsRes] = await Promise.all([
       apiFetch<Overview>("/platform/overview", { token: activeToken }),
       apiFetch<{ hotels: Hotel[] }>("/platform/hotels", { token: activeToken }),
+      apiFetch<{ leads: typeof leads }>("/platform/leads", { token: activeToken }).catch(() => ({ leads: [] })),
     ]);
     setOverview(stats);
     setHotels(directory.hotels);
+    setLeads(leadsRes.leads || []);
   };
 
   useEffect(() => {
@@ -501,12 +518,88 @@ export default function PlatformApp() {
           </section>
         </div>
       </main>
+      {leads.length > 0 && (
+        <section className="mx-auto mt-6 max-w-7xl px-4 sm:px-6">
+          <div className="overflow-hidden rounded-2xl border border-[#18332f]/10 bg-white shadow-sm">
+            <div className="flex items-center justify-between border-b border-[#18332f]/10 px-5 py-4">
+              <div>
+                <h2 className="m-0 text-sm font-bold">Trial requests &amp; leads</h2>
+                <p className="mb-0 mt-0.5 text-[11px] text-[#18332f]/55">
+                  Incoming onboarding requests submitted from the public landing page.
+                </p>
+              </div>
+              <span className="rounded-full bg-[#e6efe9] px-2.5 py-1 text-[10px] font-bold text-[#285d50]">
+                {leads.filter((l) => l.status === "new").length} new
+              </span>
+            </div>
+            <div className="divide-y divide-[#18332f]/10">
+              {leads.map((lead) => (
+                <div key={lead.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <b className="block text-sm">{lead.restaurantName}</b>
+                    <small className="text-[11px] text-[#18332f]/60">
+                      {lead.contactName} · {lead.email} · {lead.phone}
+                      {lead.city ? ` · ${lead.city}` : ""} · {lead.plan}
+                      {lead.utm?.utm_source ? ` · UTM: ${lead.utm.utm_source}${lead.utm.utm_campaign ? `/${lead.utm.utm_campaign}` : ""}` : ""}
+                    </small>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label={`Lead status for ${lead.restaurantName}`}
+                      value={lead.status}
+                      onChange={async (e) => {
+                        const status = e.target.value;
+                        await apiFetch(`/platform/leads/${lead.id}`, {
+                          method: "PATCH",
+                          token,
+                          body: { status },
+                        });
+                        setLeads((cur) => cur.map((l) => (l.id === lead.id ? { ...l, status } : l)));
+                      }}
+                      className="rounded-lg border border-[#18332f]/15 bg-white px-2.5 py-1.5 text-[11px] font-semibold"
+                    >
+                      <option value="new">New</option>
+                      <option value="contacted">Contacted</option>
+                      <option value="provisioned">Provisioned</option>
+                      <option value="archived">Archived</option>
+                    </select>
+                    {lead.status !== "provisioned" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLead(lead);
+                          setShowOnboard(true);
+                        }}
+                        className="rounded-lg bg-[#18332f] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#285d50]"
+                      >
+                        Provision workspace
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
       {showOnboard && (
         <OnboardHotel
-          close={() => setShowOnboard(false)}
-          token={token}
-          onCreated={async () => {
+          close={() => {
             setShowOnboard(false);
+            setSelectedLead(null);
+          }}
+          token={token}
+          initialLead={selectedLead}
+          onCreated={async () => {
+            if (selectedLead) {
+              await apiFetch(`/platform/leads/${selectedLead.id}`, {
+                method: "PATCH",
+                token,
+                body: { status: "provisioned" },
+              }).catch(() => {});
+            }
+            setShowOnboard(false);
+            setSelectedLead(null);
             await load();
             notify("Hotel workspace provisioned");
           }}
@@ -665,24 +758,36 @@ function PlatformLogin({
 function OnboardHotel({
   close,
   token,
+  initialLead,
   onCreated,
 }: {
   close: () => void;
   token: string;
+  initialLead?: {
+    restaurantName: string;
+    contactName: string;
+    email: string;
+    phone: string;
+    city: string;
+    plan: string;
+  } | null;
   onCreated: () => void;
 }) {
+  const defaultSlug = initialLead?.restaurantName
+    ? initialLead.restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+    : "";
   const [form, setForm] = useState({
-    restaurantName: "",
-    workspaceSlug: "",
-    contactName: "",
-    contactEmail: "",
-    phone: "",
-    city: "",
+    restaurantName: initialLead?.restaurantName || "",
+    workspaceSlug: defaultSlug,
+    contactName: initialLead?.contactName || "",
+    contactEmail: initialLead?.email || "",
+    phone: initialLead?.phone || "",
+    city: initialLead?.city || "",
     country: "India",
-    plan: "30-Day Free Trial",
+    plan: initialLead?.plan || "30-Day Free Trial",
     monthlyAmount: "0",
-    hotelAdminName: "",
-    hotelAdminEmail: "",
+    hotelAdminName: initialLead?.contactName || "",
+    hotelAdminEmail: initialLead?.email || "",
     hotelAdminPassword: "",
   });
   const [liveWebsiteEnabled, setLiveWebsiteEnabled] = useState(true);

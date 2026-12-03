@@ -665,6 +665,41 @@ router.post('/site/:slug/reservations', reservationLimiter, validateBody(publicR
   });
 }));
 
+const leadSchema = z.object({
+  restaurantName: z.string().trim().min(2, 'Restaurant name is required').max(100),
+  contactName: z.string().trim().min(2, 'Your name is required').max(80),
+  email: z.string().trim().email('Valid email is required').max(160),
+  phone: z.string().trim().min(6, 'Phone number is required').max(30),
+  city: z.string().trim().max(80).default(''),
+  plan: z.string().trim().max(40).default('30-Day Free Trial'),
+  notes: z.string().trim().max(300).default(''),
+  utm: z.record(z.string().max(200)).optional().default({}),
+});
+
+router.post('/leads', reservationLimiter, validateBody(leadSchema), asyncRoute(async (req, res) => {
+  const { restaurantName, contactName, email, phone, city, plan, notes, utm } = req.body as z.infer<typeof leadSchema>;
+  const leadId = randomUUID();
+  await prisma.$runCommandRaw({
+    insert: 'PlatformLead',
+    documents: [
+      {
+        leadId,
+        restaurantName,
+        contactName,
+        email: email.toLowerCase(),
+        phone,
+        city,
+        plan,
+        notes,
+        utm: JSON.parse(JSON.stringify(utm || {})),
+        status: 'new',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  });
+  return res.status(201).json({ ok: true, leadId });
+}));
+
 router.post('/tables/:code/cash-request', asyncRoute(async (req, res) => {
   const table = await publicTable(req.params.code);
   if (!table) return res.status(404).json({ error: 'This table link is not valid.' });

@@ -6,14 +6,25 @@ import {
   ExternalLink,
   Mail,
   MapPin,
+  Menu,
   Phone,
   Search,
   Sparkles,
   Star,
   Users,
   Utensils,
+  X,
 } from 'lucide-react';
 import { API_BASE_URL, apiFetch } from '../api';
+import {
+  BackToTopButton,
+  CopyButton,
+  FloatingContactButton,
+  PageLoader,
+  ScrollProgressBar,
+  SkipToContentLink,
+} from '../components/SiteUtilities';
+import { captureUtmParams } from '../lib/utm';
 import { WEBSITE_PATTERNS, type WebsitePattern } from '../websitePatterns';
 
 export type CustomSectionLayout = 'banner' | 'split' | 'cards';
@@ -123,6 +134,7 @@ export function HotelWebsiteView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [bookingForm, setBookingForm] = useState({
     guestName: '',
@@ -354,10 +366,25 @@ export function HotelWebsiteView({
           </div>
 
           {filteredMenuByCategory.length === 0 ? (
-            <div className={`rounded-2xl border p-8 text-center text-sm opacity-70 ${theme.cardBg}`}>
-              {baseMenu.length === 0
-                ? 'Menu items will appear here soon.'
-                : 'No dishes match your search or dietary filters.'}
+            <div className={`rounded-2xl border p-8 text-center text-sm opacity-80 ${theme.cardBg}`}>
+              <p className="m-0">
+                {baseMenu.length === 0
+                  ? 'Menu items will appear here soon.'
+                  : 'No dishes match your search or dietary filters.'}
+              </p>
+              {(searchQuery || selectedCategory !== 'All' || activeFilters.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('All');
+                    setActiveFilters([]);
+                  }}
+                  className={`mt-3 rounded-lg px-4 py-2 text-xs font-bold ${theme.accent}`}
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-10">
@@ -444,15 +471,24 @@ export function HotelWebsiteView({
                 {website.footerPhone && <p className="m-0 flex items-center gap-2"><Phone size={14} /> {website.footerPhone}</p>}
                 {website.footerAddress && <p className="m-0 flex items-center gap-2"><MapPin size={14} /> {website.footerAddress}</p>}
               </div>
+              <p className="m-0 pt-2 text-[11px] font-semibold opacity-65">
+                Instant table confirmation · Zero booking fees · Direct with {restaurant.name}
+              </p>
             </div>
             <form onSubmit={(e) => void submitBooking(e)} className={compactPreview ? 'space-y-3' : 'space-y-3 md:col-span-3'}>
               {bookingSuccess && (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
-                  <b className="block text-sm">Table reserved: {bookingSuccess.tableLabel}</b>
-                  <span>
-                    Confirmed for {bookingSuccess.guestName} ({bookingSuccess.partySize} guests) from{' '}
-                    {bookingSuccess.reservedFrom} to {bookingSuccess.reservedTo}.
-                  </span>
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
+                  <div>
+                    <b className="block text-sm">Table reserved: {bookingSuccess.tableLabel}</b>
+                    <span>
+                      Confirmed for {bookingSuccess.guestName} ({bookingSuccess.partySize} guests) from{' '}
+                      {bookingSuccess.reservedFrom} to {bookingSuccess.reservedTo}.
+                    </span>
+                  </div>
+                  <CopyButton
+                    label="Copy details"
+                    value={`${restaurant.name} — ${bookingSuccess.tableLabel} for ${bookingSuccess.guestName} (${bookingSuccess.partySize} guests), ${bookingSuccess.reservedFrom}–${bookingSuccess.reservedTo}`}
+                  />
                 </div>
               )}
               {bookingError && (
@@ -713,6 +749,8 @@ export function HotelWebsiteView({
 
   return (
     <div className={`public-site-theme min-h-screen ${theme.bg} ${theme.text}`}>
+      {!previewMode && <SkipToContentLink targetId="main-content" />}
+      {!previewMode && <ScrollProgressBar />}
       {/* Sticky Header */}
       <header className={`${theme.headerBg} sticky top-0 z-20 border-b border-white/10 backdrop-blur`}>
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
@@ -724,7 +762,7 @@ export function HotelWebsiteView({
               <span className="hidden text-[10px] font-medium opacity-75 sm:block">{website.cuisineType}</span>
             )}
           </div>
-          <nav className="hidden items-center gap-5 text-xs font-semibold md:flex">
+          <nav className={compactPreview ? 'hidden' : 'hidden items-center gap-5 text-xs font-semibold md:flex'}>
             <a href="#about" className="opacity-85 hover:opacity-100">Story</a>
             {website.showMenuSection && <a href="#menu" className="opacity-85 hover:opacity-100">Menu</a>}
             {showBooking && <a href="#reserve" className="opacity-85 hover:opacity-100">Reserve</a>}
@@ -749,9 +787,33 @@ export function HotelWebsiteView({
                 Maps <ExternalLink size={12} />
               </a>
             )}
+            {!compactPreview && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-label="Toggle site navigation"
+                className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 text-white md:hidden"
+              >
+                {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
+              </button>
+            )}
           </div>
         </div>
+        {!compactPreview && mobileMenuOpen && (
+          <div className="border-t border-white/15 px-5 py-3 md:hidden">
+            <nav className="flex flex-col gap-2.5 text-xs font-semibold">
+              <a href="#about" onClick={() => setMobileMenuOpen(false)}>Story</a>
+              {website.showMenuSection && <a href="#menu" onClick={() => setMobileMenuOpen(false)}>Menu</a>}
+              {showBooking && <a href="#reserve" onClick={() => setMobileMenuOpen(false)}>Reserve</a>}
+              {website.showGallerySection && website.galleryImages.length > 0 && (
+                <a href="#gallery" onClick={() => setMobileMenuOpen(false)}>Gallery</a>
+              )}
+              {website.showReviewsSection && <a href="#reviews" onClick={() => setMobileMenuOpen(false)}>Reviews</a>}
+            </nav>
+          </div>
+        )}
       </header>
+      <main id="main-content">
 
       {/* Hero */}
       <section id="top" className={`${theme.headerBg} relative overflow-hidden`}>
@@ -866,9 +928,10 @@ export function HotelWebsiteView({
           <div className="space-y-2">
             <b className="text-[11px] uppercase tracking-wider opacity-70">Contact</b>
             {website.footerPhone && (
-              <p className="m-0 flex items-center gap-2 opacity-85">
-                <Phone size={13} /> {website.footerPhone}
-              </p>
+              <div className="flex items-center gap-2 opacity-85">
+                <Phone size={13} /> <span>{website.footerPhone}</span>
+                {!previewMode && <CopyButton value={website.footerPhone} label="Copy" className="border-white/20 bg-white/10 text-current hover:bg-white/20" />}
+              </div>
             )}
             {website.footerEmail && (
               <p className="m-0 flex items-center gap-2 opacity-85">
@@ -895,10 +958,23 @@ export function HotelWebsiteView({
                 </a>
               )}
             </div>
-            <p className="pt-3 text-[11px] opacity-60">{website.footerNote}</p>
+            <p className="pt-3 text-[11px] opacity-60">
+              {website.footerNote} · Updated {new Date().toLocaleDateString()}
+            </p>
           </div>
         </div>
       </footer>
+      </main>
+      {!previewMode && <BackToTopButton />}
+      {!previewMode && (website.footerPhone || website.footerEmail || showBooking) && (
+        <FloatingContactButton
+          title={`Contact ${restaurant.name}`}
+          phone={website.footerPhone || undefined}
+          email={website.footerEmail || undefined}
+          ctaHref={showBooking ? '#reserve' : '#menu'}
+          ctaLabel={showBooking ? 'Book a table' : 'Browse menu'}
+        />
+      )}
     </div>
   );
 }
@@ -910,6 +986,7 @@ export default function HotelWebsite() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    captureUtmParams();
     if (!slug) {
       setError('Restaurant website not found.');
       setLoading(false);
@@ -967,11 +1044,7 @@ export default function HotelWebsite() {
   }, [slug]);
 
   if (loading) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-[#f8f6f1] p-6 text-sm font-semibold text-[#173026]">
-        Loading restaurant website…
-      </main>
-    );
+    return <PageLoader label="Loading restaurant website…" />;
   }
 
   if (error || !data) {
