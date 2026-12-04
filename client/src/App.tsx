@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Bell,
@@ -79,6 +79,7 @@ type Order = {
   paymentStatus?: string;
   paymentMethod?: string;
   station?: string;
+  heldForCourse?: boolean;
   minutes: number;
   createdAt?: string;
 };
@@ -161,6 +162,7 @@ function mapLiveOrder(payload: Record<string, unknown>): Order {
     paymentMethod: String(payload.paymentMethod || ""),
     createdAt: payload.createdAt ? String(payload.createdAt) : undefined,
     station: String(payload.station || "hot-line"),
+    heldForCourse: Boolean(payload.heldForCourse),
     minutes: payload.createdAt
       ? Math.max(
         0,
@@ -257,6 +259,10 @@ export function Workspace() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [supportOpen, setSupportOpen] = useState(false);
   const [authRefresh, setAuthRefresh] = useState(0);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [orderingPaused, setOrderingPaused] = useState(false);
+  const [togglingService, setTogglingService] = useState(false);
+  const [branches, setBranches] = useState<{ restaurantId: string; name: string; city: string; current: boolean }[]>([]);
   const [restaurant, setRestaurant] = useState<{ name: string; slug: string; websiteEnabled?: boolean } | null>(null);
   const [currentUser, setCurrentUser] = useState<{
     id?: string;
@@ -380,10 +386,23 @@ export function Workspace() {
     }>("/tables")
       .then(({ tables: loaded }) => setTables(loaded.map(mapLiveTable)))
       .catch(() => undefined);
+    apiFetch<{ settings: { orderingPaused?: boolean } }>("/hotel/settings")
+      .then(({ settings }) => setOrderingPaused(Boolean(settings?.orderingPaused)))
+      .catch(() => undefined);
+    apiFetch<{ branches: { restaurantId: string; name: string; city: string; current: boolean }[] }>("/hotel/branches")
+      .then(({ branches: b }) => setBranches(b || []))
+      .catch(() => undefined);
     const socketOrigin = API_BASE_URL.replace(/\/api\/?$/, "");
     const socket = io(socketOrigin, {
       withCredentials: true,
       transports: ["websocket", "polling"],
+    });
+    socket.on("connect", () => setSocketConnected(true));
+    socket.on("disconnect", () => setSocketConnected(false));
+    socket.on("restaurant:status", (payload: { orderingPaused?: boolean }) => {
+      if (typeof payload?.orderingPaused === "boolean") {
+        setOrderingPaused(payload.orderingPaused);
+      }
     });
     const mergeOrder = (payload: Record<string, unknown>) => {
       const order = mapLiveOrder(payload);
@@ -411,7 +430,7 @@ export function Workspace() {
       const table = mapLiveTable(payload as Parameters<typeof mapLiveTable>[0]);
       setTables((current) => current.map((entry) => entry.apiId === table.apiId ? table : entry));
     });
-    socket.on("table:help", (call: { label?: string }) => {
+    socket.on("table:help", (call: { label?: string; reasonLabel?: string }) => {
       const id = Number(call.label?.match(/\d+/)?.[0]);
       if (id)
         setTables((current) =>
@@ -419,7 +438,14 @@ export function Workspace() {
             table.id === id ? { ...table, state: "Needs help" } : table,
           ),
         );
-      const msg = `${call.label || "A table"} requested a waiter`;
+      const msg = `${call.label || "A table"}: ${call.reasonLabel || "Requested a waiter"}`;
+      playWaiterCallChime();
+      notify(msg);
+      pushAlert(msg);
+    });
+    socket.on("review:recovery", (payload: { tableLabel?: string; rating?: number; comment?: string }) => {
+      playUrgentAlertChime();
+      const msg = `Urgent ${payload.rating || 1}★ recovery alert from ${payload.tableLabel || "Table"}: ${payload.comment || "Needs immediate attention"}`;
       notify(msg);
       pushAlert(msg);
     });
@@ -493,6 +519,33 @@ export function Workspace() {
           </span>
           <span className="min-w-0 flex-1">
             <b className="block truncate text-sm">{restaurant?.name || "Your Restaurant"}</b>
+            {branches.length > 1 && (
+              <select
+                aria-label="Switch branch"
+                value={branches.find((b) => b.current)?.restaurantId || ""}
+                onChange={async (e) => {
+                  const targetId = e.target.value;
+                  if (!targetId) return;
+                  try {
+                    const res = await apiFetch<{ token: string }>("/hotel/switch-branch", {
+                      method: "POST",
+                      body: { restaurantId: targetId },
+                    });
+                    if (res.token) localStorage.setItem("websone-token", res.token);
+                    window.location.reload();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : "Could not switch branch.");
+                  }
+                }}
+                className="mt-1 w-full rounded border border-ink/15 bg-paper px-1.5 py-0.5 text-[10px] font-bold"
+              >
+                {branches.map((b) => (
+                  <option key={b.restaurantId} value={b.restaurantId}>
+                    {b.name}{b.city ? ` (${b.city})` : ""}
+                  </option>
+                ))}
+              </select>
+            )}
             {restaurant?.slug && restaurant?.websiteEnabled ? (
               <a
                 href={`/site/${restaurant.slug}`}
@@ -574,10 +627,35 @@ export function Workspace() {
             <b>{view}</b>
           </div>
           <div className="flex items-center gap-3">
-            {/* <span className="hidden items-center gap-2 text-xs font-semibold text-moss sm:flex">
-              <i className="h-2 w-2 rounded-full bg-moss" />
-              Service running
-            </span> */}
+            <span className={`hidden items-center gap-2 text-xs font-semibold sm:flex ${orderingPaused ? "text-coral" : socketConnected ? "text-moss" : "text-ink/50"}`}>
+              <i className={`h-2 w-2 rounded-full ${orderingPaused ? "bg-coral" : socketConnected ? "bg-moss animate-pulse" : "bg-ink/30"}`} />
+              {orderingPaused ? "QR Ordering Paused" : socketConnected ? "Live · Service running" : "Reconnecting…"}
+            </span>
+            {["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(currentUser?.role || "") && (
+              <button
+                type="button"
+                disabled={togglingService}
+                onClick={async () => {
+                  setTogglingService(true);
+                  try {
+                    const next = !orderingPaused;
+                    const res = await apiFetch<{ settings: { orderingPaused: boolean } }>("/hotel/settings", {
+                      method: "PATCH",
+                      body: { orderingPaused: next },
+                    });
+                    setOrderingPaused(Boolean(res.settings?.orderingPaused));
+                    notify(next ? "QR ordering paused for rush control." : "QR ordering resumed.");
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : "Could not update ordering status.");
+                  } finally {
+                    setTogglingService(false);
+                  }
+                }}
+                className={`hidden rounded-lg border px-2.5 py-1 text-[11px] font-bold transition sm:inline-flex ${orderingPaused ? "border-moss/30 bg-leaf text-moss" : "border-coral/30 bg-orange-50 text-coral"}`}
+              >
+                {orderingPaused ? "Resume QR" : "Pause QR"}
+              </button>
+            )}
             <button
               aria-label="Toggle dark mode"
               onClick={toggleTheme}
@@ -966,6 +1044,48 @@ function playOrderChime() {
   } catch { /* ignore */ }
 }
 
+function playWaiterCallChime() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [523, 659].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.12);
+      gain.gain.setValueAtTime(0.07, ctx.currentTime + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.12 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.12);
+      osc.stop(ctx.currentTime + idx * 0.12 + 0.19);
+    });
+  } catch { /* ignore */ }
+}
+
+function playUrgentAlertChime() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate([150, 60, 150, 60, 150]);
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [880, 740, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.11);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.11 + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.11);
+      osc.stop(ctx.currentTime + idx * 0.11 + 0.15);
+    });
+  } catch { /* ignore */ }
+}
+
 function Kitchen({
   orders,
   progress,
@@ -1064,8 +1184,61 @@ function Kitchen({
     : activeOrders.filter((o) => (o.station || "hot-line").toLowerCase() === stationFilter || o.station === "multiple");
   const kitchenPagination = usePagination(visibleOrders, 10);
 
+  const allDayItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ord of visibleOrders) {
+      for (const part of String(ord.items || "").split(",").map((s) => s.trim()).filter(Boolean)) {
+        const m = /^(\d+)\s*[×x]\s*(.+)$/i.exec(part);
+        const qty = m ? Number(m[1]) || 1 : 1;
+        const name = (m ? m[2] : part).replace(/\([^)]*\)/g, "").trim();
+        if (name) counts.set(name, (counts.get(name) || 0) + qty);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [visibleOrders]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "Enter" && visibleOrders.length > 0) {
+        e.preventDefault();
+        progress(visibleOrders[visibleOrders.length - 1].id);
+      } else if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (kitchenPagination.pagedItems[idx]) {
+          e.preventDefault();
+          progress(kitchenPagination.pagedItems[idx].id);
+        }
+      } else if (e.key.toLowerCase() === "h" && visibleOrders[0]?.apiId) {
+        e.preventDefault();
+        void apiFetch(`/orders/${visibleOrders[0].apiId}/hold`, {
+          method: "PATCH",
+          body: { held: !visibleOrders[0].heldForCourse },
+        }).catch(() => undefined);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visibleOrders, kitchenPagination.pagedItems]);
+
+  const touchStartX = useRef<Record<string, number>>({});
+
   return (
     <div className="space-y-5">
+      {allDayItems.length > 0 && (
+        <section className="sticky top-[68px] z-10 flex flex-wrap items-center gap-2 rounded-xl border border-moss/25 bg-white/95 px-4 py-2.5 shadow-panel backdrop-blur">
+          <b className="text-[10px] uppercase tracking-wider text-moss">All-Day Summary:</b>
+          {allDayItems.map(([name, qty]) => (
+            <span key={name} className="rounded-full bg-leaf px-2.5 py-0.5 text-[11px] font-bold text-moss">
+              {qty}× {name}
+            </span>
+          ))}
+          <span className="ml-auto hidden text-[10px] text-ink/45 xl:inline">
+            Shortcuts: 1–9 bump card · Enter oldest · H hold/fire · Swipe right to advance
+          </span>
+        </section>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           {stations.map((st) => (
@@ -1102,19 +1275,28 @@ function Kitchen({
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {kitchenPagination.pagedItems.map((order) => {
           const agingColor =
-            order.minutes >= 20
-              ? "border-coral bg-orange-50/40"
+            order.minutes >= 18
+              ? "border-coral bg-orange-50/60"
               : order.minutes >= 10
                 ? "border-amber-400 bg-amber-50/30"
                 : "border-moss/25 bg-white";
           const timerBadge =
-            order.minutes >= 20
-              ? "text-coral"
+            order.minutes >= 18
+              ? "text-coral animate-pulse font-extrabold"
               : order.minutes >= 10
                 ? "text-amber-700"
                 : "text-moss";
           return (
-            <article key={order.id} className={`rounded-xl border p-4 shadow-panel ${agingColor}`}>
+            <article
+              key={order.id}
+              onTouchStart={(e) => { touchStartX.current[order.id] = e.changedTouches[0]?.clientX || 0; }}
+              onTouchEnd={(e) => {
+                const startX = touchStartX.current[order.id] ?? 0;
+                const endX = e.changedTouches[0]?.clientX || 0;
+                if (endX - startX > 65) progress(order.id);
+              }}
+              className={`rounded-xl border p-4 shadow-panel ${agingColor}`}
+            >
               <div className="flex justify-between text-[10px] font-bold text-ink/55">
                 <span>{order.id} · {order.station || "hot-line"}</span>
                 <span className={`flex items-center gap-1 ${timerBadge}`}>
@@ -1122,22 +1304,49 @@ function Kitchen({
                   {formatElapsedMinutes(order.minutes)}
                 </span>
               </div>
-              <div className="my-2 flex justify-between">
+              <div className="my-2 flex items-center justify-between gap-2">
                 <b>{order.table}</b>
-                <span className="rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-coral">
-                  {order.status}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {order.heldForCourse && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800">
+                      HOLD COURSE
+                    </span>
+                  )}
+                  <span className="rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-coral">
+                    {order.status}
+                  </span>
+                </div>
               </div>
               <p className="my-3 rounded-md bg-paper p-2 text-xs text-ink/70">
                 {order.items}
               </p>
-              <button
-                onClick={() => progress(order.id)}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
-              >
-                <Check size={14} />
-                {order.status === "Ready" ? "Mark served" : order.status === "Preparing" ? "Mark ready" : "Start preparing"}
-              </button>
+              <div className="flex gap-2">
+                {order.apiId && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await apiFetch(`/orders/${order.apiId}/hold`, {
+                          method: "PATCH",
+                          body: { held: !order.heldForCourse },
+                        });
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className={`rounded-lg border px-2.5 py-2.5 text-[11px] font-bold transition ${order.heldForCourse ? "border-moss bg-leaf text-moss" : "border-amber-300 bg-amber-50 text-amber-800"}`}
+                  >
+                    {order.heldForCourse ? "Fire now" : "Hold"}
+                  </button>
+                )}
+                <button
+                  onClick={() => progress(order.id)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+                >
+                  <Check size={14} />
+                  {order.status === "Ready" ? "Mark served" : order.status === "Preparing" ? "Mark ready" : "Start preparing"}
+                </button>
+              </div>
             </article>
           );
         })}

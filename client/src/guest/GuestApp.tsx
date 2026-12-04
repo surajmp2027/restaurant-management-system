@@ -57,7 +57,16 @@ type SharedCartItem = {
 type TableInfo = { id: string; label: string; seats: number; pinRequired?: boolean };
 type PublicRestaurant = {
   name: string;
-  settings: { wifiSsid?: string; wifiPassword?: string; currency?: string };
+  settings: {
+    wifiSsid?: string;
+    wifiPassword?: string;
+    currency?: string;
+    orderingPaused?: boolean;
+    gstin?: string;
+    fssaiNumber?: string;
+    address?: string;
+    promos?: Array<{ code: string; discountPct: number; minOrder: number; label: string }>;
+  };
 };
 type GuestOrder = {
   id: string;
@@ -127,6 +136,15 @@ export default function GuestApp() {
   const [reviewComment, setReviewComment] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [callModalOpen, setCallModalOpen] = useState(false);
+  const [dietaryFilter, setDietaryFilter] = useState("All");
+  const [unavailableIds, setUnavailableIds] = useState<string[]>([]);
+  const [cartPulse, setCartPulse] = useState(false);
+  const [promoCode, setPromoCode] = useState("");
+  const [detailDish, setDetailDish] = useState<MenuItem | null>(null);
+  const [graceNoteOrderId, setGraceNoteOrderId] = useState<string | null>(null);
+  const [graceNoteText, setGraceNoteText] = useState("");
 
   const notify = (text: string) => {
     setNotice(text);
@@ -198,6 +216,17 @@ export default function GuestApp() {
     socket.on("connect_error", () => setReconnecting(true));
     socket.on("cart:updated", (updatedCart: SharedCartItem[]) => setSharedCart(updatedCart));
     socket.on("menu:updated", () => loadTableData());
+    socket.on("menu:availability", (payload: { itemId?: string; isAvailable?: boolean; name?: string }) => {
+      if (!payload?.itemId) return;
+      setUnavailableIds((cur) =>
+        payload.isAvailable === false
+          ? [...new Set([...cur, payload.itemId!])]
+          : cur.filter((id) => id !== payload.itemId),
+      );
+      if (payload.isAvailable === false && payload.name) {
+        notify(`${payload.name} just sold out.`);
+      }
+    });
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -218,9 +247,14 @@ export default function GuestApp() {
       setOrders([]);
     }
   };
-  const categoryMenu = menu.filter(
-    (item) => category === "All" || item.category === category,
-  );
+  const categoryMenu = menu.filter((item) => {
+    const catOk = category === "All" || item.category === category;
+    if (!catOk) return false;
+    if (dietaryFilter === "All") return true;
+    if (dietaryFilter === "Mild") return item.spiceLevel === "none" || item.spiceLevel === "mild";
+    if (dietaryFilter === "Chef's Special") return Boolean(item.isCombo);
+    return item.dietary.some((d) => d.toLowerCase() === dietaryFilter.toLowerCase());
+  });
   const { exactMatches: visibleMenu, suggestions: searchSuggestions } = useMemo(
     () => smartSearchMenu(categoryMenu, menuSearch),
     [categoryMenu, menuSearch],
@@ -230,6 +264,10 @@ export default function GuestApp() {
   const itemCartQty = (itemId: string) =>
     cartLines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.quantity, 0);
   const addCartLine = (item: MenuItem, opts: { name: string; priceDelta: number }[], delta = 1) => {
+    if (delta > 0) {
+      setCartPulse(true);
+      window.setTimeout(() => setCartPulse(false), 350);
+    }
     const key = cartKey(item._id, opts);
     setCartLines((cur) => {
       const idx = cur.findIndex((l) => l.key === key);
@@ -308,11 +346,12 @@ export default function GuestApp() {
         .map((l) => ({ itemId: l.itemId, quantity: l.quantity, options: l.options }));
       const result = await apiFetch<{ order: GuestOrder }>(
         "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
-        { method: "POST", body: { items, tip, pinToken } },
+        { method: "POST", body: { items, tip, pinToken, promoCode: promoCode.trim() || undefined } },
       );
       setOrders((current) => [result.order, ...current]);
       setCartLines([]);
       setConfirmOrder(false);
+      setPromoCode("");
       setTip(0);
       notify(`${result.order.orderNumber} sent to the kitchen`);
     } catch (requestError) {
@@ -391,13 +430,14 @@ export default function GuestApp() {
       setPayingOnline(false);
     }
   };
-  const callWaiter = async () => {
+  const callWaiter = async (reason = "help", label = "Your waiter has been notified.") => {
+    setCallModalOpen(false);
     try {
       await apiFetch(
         `/public/tables/${encodeURIComponent(tableCode)}/call-staff`,
-        { method: "POST", body: {} },
+        { method: "POST", body: { reason } },
       );
-      notify("Your waiter has been notified.");
+      notify(label);
     } catch (requestError) {
       notify(
         requestError instanceof Error
@@ -514,12 +554,31 @@ export default function GuestApp() {
     }
   };
 
+  useEffect(() => {
+    const hasActive = orders.some((o) => !["served", "cancelled"].includes(o.status.toLowerCase()));
+    if (!hasActive) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [orders]);
+
   if (loading)
     return (
-      <GuestState
-        title="Opening your table"
-        detail="Checking this QR code with the restaurant…"
-      />
+      <div className="min-h-screen bg-paper p-5">
+        <div className="mx-auto max-w-3xl animate-pulse space-y-4">
+          <div className="h-12 rounded-xl bg-white" />
+          <div className="h-44 rounded-2xl bg-ink/10" />
+          <div className="flex gap-2">
+            <div className="h-8 w-20 rounded-full bg-white" />
+            <div className="h-8 w-24 rounded-full bg-white" />
+            <div className="h-8 w-20 rounded-full bg-white" />
+          </div>
+          <div className="space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-24 rounded-xl bg-white p-4" />
+            ))}
+          </div>
+        </div>
+      </div>
     );
   if (!restaurant || !table || loadError)
     return (
@@ -661,17 +720,22 @@ export default function GuestApp() {
             </button>
             <button
               onClick={() => {
+                const halfTax = Math.round((taxEstimate / 2) * 100) / 100;
                 const lines = [
                   `${restaurant.name} — ${table.label}`,
+                  restaurant.settings.address ? restaurant.settings.address : '',
+                  restaurant.settings.gstin ? `GSTIN: ${restaurant.settings.gstin}` : '',
+                  restaurant.settings.fssaiNumber ? `FSSAI: ${restaurant.settings.fssaiNumber}` : '',
                   `Date: ${new Date().toLocaleString()}`,
                   `--------------------------------`,
                   ...orders.map((o) => `${o.orderNumber} (${o.status}): ${formatMoney(o.total)}`),
                   `--------------------------------`,
                   `Subtotal: ${formatMoney(billSubtotal)}`,
-                  `Tax: ${formatMoney(taxEstimate)}`,
+                  `CGST: ${formatMoney(halfTax)}`,
+                  `SGST: ${formatMoney(taxEstimate - halfTax)}`,
                   `Tips: ${formatMoney(tipTotal)}`,
                   `Total: ${formatMoney(billSubtotal + taxEstimate + tipTotal)}`,
-                ].join("\n");
+                ].filter(Boolean).join("\n");
                 const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
@@ -716,9 +780,19 @@ export default function GuestApp() {
                 maxLength={500}
                 value={reviewComment}
                 onChange={(e) => setReviewComment(e.target.value)}
-                placeholder="Tell us what you liked or what we can improve (optional)"
+                placeholder={reviewRating <= 3 ? "Tell the manager what went wrong right now — we'll fix it at your table." : "Tell us what you liked (optional)"}
                 className="mt-3 w-full rounded-lg border border-ink/15 p-2.5 text-xs"
               />
+              {reviewRating <= 3 && (
+                <p className="mb-0 mt-1.5 rounded-md bg-orange-50 px-2.5 py-1.5 text-[10px] font-semibold text-coral">
+                  Urgent table recovery: This goes directly to the floor manager immediately.
+                </p>
+              )}
+              {reviewSubmitted && reviewRating >= 4 && (
+                <p className="mb-0 mt-1.5 rounded-md bg-leaf/50 px-2.5 py-1.5 text-[10px] font-semibold text-moss">
+                  Glad you loved it! Feel free to share your experience on Google Reviews too.
+                </p>
+              )}
               <div className="mt-2.5 flex justify-end gap-2">
                 <button
                   type="button"
@@ -855,6 +929,11 @@ export default function GuestApp() {
             {t("guest.wifi")}
           </button>
         </div>
+        {restaurant.settings.orderingPaused && (
+          <div className="mx-4 mt-3 rounded-xl border border-coral/30 bg-orange-50 px-4 py-2.5 text-xs font-semibold text-coral">
+            Kitchen is currently at peak rush — online QR ordering is temporarily paused. You can still browse the menu or call your server.
+          </div>
+        )}
         {activeTab === "Menu" ? (
           <main className="px-4">
             {openOrders.length > 0 && (
@@ -864,11 +943,34 @@ export default function GuestApp() {
                   {openOrders.slice(0, 3).map((ord) => {
                     const steps = ["received", "preparing", "ready", "served"];
                     const idx = Math.max(0, steps.indexOf(ord.status.toLowerCase()));
+                    const estMins = Math.max(1, ord.estimatedMinutes || 12);
+                    const totalMs = estMins * 60000;
+                    const createdMs = ord.createdAt ? new Date(ord.createdAt).getTime() : nowMs;
+                    const elapsedMs = Math.max(0, nowMs - createdMs);
+                    const remainingSec = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+                    const remMin = Math.floor(remainingSec / 60);
+                    const remSec = remainingSec % 60;
+                    const isReadyOrServed = ["ready", "served"].includes(ord.status.toLowerCase());
+                    const progressPct = isReadyOrServed
+                      ? 100
+                      : Math.min(95, Math.max(8, Math.round((elapsedMs / totalMs) * 100)));
                     return (
                       <div key={ord.id} className="rounded-lg bg-paper p-3 text-xs">
-                        <div className="flex justify-between font-bold">
+                        <div className="flex items-center justify-between font-bold">
                           <span>{ord.orderNumber}</span>
-                          <span className="text-moss">~{ord.estimatedMinutes || 12} min ETA</span>
+                          <span className={isReadyOrServed ? "text-moss" : remainingSec <= 60 ? "text-coral" : "text-moss"}>
+                            {ord.status.toLowerCase() === "ready"
+                              ? "Ready to serve!"
+                              : remainingSec > 0
+                                ? `${remMin}m ${String(remSec).padStart(2, "0")}s left (~${estMins}m)`
+                                : "Finishing up…"}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white">
+                          <div
+                            className={`h-full rounded-full transition-all duration-700 ${isReadyOrServed ? "bg-moss" : "bg-gradient-to-r from-moss to-citrus"}`}
+                            style={{ width: `${progressPct}%` }}
+                          />
                         </div>
                         <div className="mt-2 grid grid-cols-4 gap-1">
                           {steps.map((st, i) => (
@@ -877,6 +979,66 @@ export default function GuestApp() {
                             </div>
                           ))}
                         </div>
+                        {ord.status.toLowerCase() === "received" && (!ord.createdAt || nowMs - new Date(ord.createdAt).getTime() <= 5 * 60 * 1000) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-ink/5 pt-2">
+                            {graceNoteOrderId === ord.id ? (
+                              <>
+                                <input
+                                  value={graceNoteText}
+                                  onChange={(e) => setGraceNoteText(e.target.value)}
+                                  placeholder="Kitchen note (e.g. no onion)"
+                                  className="min-w-[140px] flex-1 rounded border border-ink/15 bg-white px-2 py-1 text-[10px]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiFetch(`/public/tables/${encodeURIComponent(tableCode)}/orders/${ord.id}/grace`, {
+                                        method: "PATCH",
+                                        body: { action: "note", notes: graceNoteText },
+                                      });
+                                      setGraceNoteOrderId(null);
+                                      notify("Kitchen note updated.");
+                                    } catch (err) {
+                                      notify(err instanceof Error ? err.message : "Could not update note.");
+                                    }
+                                  }}
+                                  className="rounded bg-ink px-2 py-1 text-[9px] font-bold text-white"
+                                >
+                                  Save note
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => { setGraceNoteOrderId(ord.id); setGraceNoteText(""); }}
+                                  className="rounded border border-ink/15 bg-white px-2 py-0.5 text-[9px] font-bold"
+                                >
+                                  Edit note
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiFetch(`/public/tables/${encodeURIComponent(tableCode)}/orders/${ord.id}/grace`, {
+                                        method: "PATCH",
+                                        body: { action: "cancel" },
+                                      });
+                                      setOrders((cur) => cur.filter((x) => x.id !== ord.id));
+                                      notify(`${ord.orderNumber} cancelled.`);
+                                    } catch (err) {
+                                      notify(err instanceof Error ? err.message : "Could not cancel order.");
+                                    }
+                                  }}
+                                  className="rounded border border-coral/30 bg-orange-50 px-2 py-0.5 text-[9px] font-bold text-coral"
+                                >
+                                  Undo / Cancel
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -920,11 +1082,23 @@ export default function GuestApp() {
                 </h2>
               </div>
               <button
-                onClick={() => void callWaiter()}
-                className="rounded-full border border-ink/15 bg-white px-3 py-2 text-[10px] font-bold"
+                onClick={() => setCallModalOpen(true)}
+                className="rounded-full border border-ink/15 bg-white px-3 py-2 text-[10px] font-bold hover:border-moss"
               >
                 {t("guest.needHelp")}
               </button>
+            </div>
+            <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
+              {["All", "Veg", "Vegan", "Gluten-Free", "Mild", "Chef's Special"].map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setDietaryFilter(tag)}
+                  className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${dietaryFilter === tag ? "border-moss bg-leaf text-moss" : "border-ink/10 bg-white text-ink/60"}`}
+                >
+                  {tag === "All" ? "All diets" : tag}
+                </button>
+              ))}
             </div>
             <div className="relative mb-3">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/45" />
@@ -994,7 +1168,12 @@ export default function GuestApp() {
                   key={item._id}
                   className="flex gap-3 rounded-xl border border-ink/5 bg-white p-3"
                 >
-                  <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-lg bg-leaf/60">
+                  <button
+                    type="button"
+                    onClick={() => setDetailDish(item)}
+                    className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-lg bg-leaf/60 text-left"
+                    title="View dish details"
+                  >
                     {item.imageUrl ? (
                       <img
                         src={item.imageUrl}
@@ -1008,11 +1187,12 @@ export default function GuestApp() {
                           : "🥗"}
                       </span>
                     )}
-                  </div>
+                  </button>
                   <div className="min-w-0 flex-1 py-1">
                     <div className="flex justify-between gap-2">
                       <h3 className="m-0 text-xs font-bold">
                         {item.name}
+                        {unavailableIds.includes(item._id) && <span className="ml-1.5 rounded bg-orange-100 px-1.5 py-0.5 text-[9px] text-coral">Sold out</span>}
                         {item.isCombo && <span className="ml-1.5 rounded bg-citrus/40 px-1.5 py-0.5 text-[9px]">Combo</span>}
                         {item.isHappyHour && <span className="ml-1.5 rounded bg-orange-100 px-1.5 py-0.5 text-[9px] text-coral">Happy Hour</span>}
                       </h3>
@@ -1261,13 +1441,88 @@ export default function GuestApp() {
           onClick={() => setConfirmOrder(true)}
           className="fixed bottom-4 left-4 right-4 z-20 mx-auto flex max-w-3xl items-center gap-3 rounded-xl bg-ink px-4 py-3 text-white shadow-xl"
         >
-          <span className="grid h-7 w-7 place-items-center rounded-lg bg-citrus text-xs font-extrabold text-ink">
+          <span className={`grid h-7 w-7 place-items-center rounded-lg bg-citrus text-xs font-extrabold text-ink transition-transform ${cartPulse ? "scale-125" : "scale-100"}`}>
             {count}
           </span>
-          <b className="flex-1 text-left text-xs">Review order</b>
+          <b className="flex-1 text-left text-xs">View cart &amp; review order</b>
           <b className="text-xs">{formatMoney(subtotal)}</b>
           <ArrowRight size={16} />
         </button>
+      )}
+      {detailDish && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-ink/55 p-4">
+          <section className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <button onClick={() => setDetailDish(null)} aria-label="Close" className="absolute right-3 top-3 z-10 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-ink shadow">
+              <X size={16} />
+            </button>
+            <div className="h-48 w-full bg-leaf/50">
+              {detailDish.imageUrl ? (
+                <img src={detailDish.imageUrl} alt={detailDish.name} className="h-full w-full object-cover" />
+              ) : (
+                <div className="grid h-full w-full place-items-center text-5xl">🍽️</div>
+              )}
+            </div>
+            <div className="p-5">
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="m-0 font-display text-xl font-extrabold">{detailDish.name}</h2>
+                <b className="text-sm text-moss">{formatMoney(itemPrice(detailDish))}</b>
+              </div>
+              <p className="mt-1.5 text-xs leading-5 text-ink/65">{detailDish.description || "Freshly prepared to order by our kitchen."}</p>
+              <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                <span className="rounded-full bg-paper px-2.5 py-1">Prep ~{detailDish.prepMinutes || 12} min</span>
+                <span className="rounded-full bg-paper px-2.5 py-1">{detailDish.spiceLevel} spice</span>
+                <span className="rounded-full bg-paper px-2.5 py-1">{detailDish.portion || "1 serving"}</span>
+                {detailDish.dietary.map((d) => <span key={d} className="rounded-full bg-leaf px-2.5 py-1 text-moss">{d}</span>)}
+              </div>
+              {detailDish.allergens.length > 0 && (
+                <p className="mb-0 mt-2.5 text-[10px] text-coral">Allergens: {detailDish.allergens.join(", ")}</p>
+              )}
+              <button
+                type="button"
+                disabled={unavailableIds.includes(detailDish._id)}
+                onClick={() => {
+                  const dish = detailDish;
+                  setDetailDish(null);
+                  if (dish.options?.length) setOptionItem(dish);
+                  else addCartLine(dish, [], 1);
+                }}
+                className="mt-4 w-full rounded-xl bg-ink py-3 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {unavailableIds.includes(detailDish._id) ? "Currently Sold Out" : "Add to order"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {callModalOpen && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-ink/55 p-4">
+          <section className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+            <button onClick={() => setCallModalOpen(false)} aria-label="Close" className="absolute right-4 top-4">
+              <X size={18} />
+            </button>
+            <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">{table.label}</p>
+            <h2 className="mb-1 mt-1 font-display text-xl font-extrabold">How can your server help?</h2>
+            <p className="mb-4 mt-0 text-xs text-ink/55">Tap one option so staff bring exactly what you need.</p>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { reason: "water", label: "Water / Ice", msg: "Waiter notified for water / ice." },
+                { reason: "cutlery", label: "Extra Cutlery", msg: "Waiter notified for extra cutlery." },
+                { reason: "pack", label: "Pack Leftovers", msg: "Waiter notified to pack leftovers." },
+                { reason: "bill", label: "Ready for Bill", msg: "Waiter notified that you're ready for the bill." },
+                { reason: "help", label: "Need Assistance", msg: "Your waiter has been notified." },
+              ].map((opt) => (
+                <button
+                  key={opt.reason}
+                  type="button"
+                  onClick={() => void callWaiter(opt.reason, opt.msg)}
+                  className="rounded-xl border border-ink/10 bg-paper px-3 py-3 text-left text-xs font-bold hover:border-moss hover:bg-leaf/40"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
       )}
       {confirmOrder && (
         <div className="fixed inset-0 z-30 grid place-items-center bg-ink/55 p-4">
@@ -1322,6 +1577,24 @@ export default function GuestApp() {
                 <b>{formatMoney(subtotal)}</b>
               </p>
             </div>
+            <div className="mb-3 flex items-center gap-2">
+              <input
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                placeholder="Promo code (e.g. LUNCH15)"
+                className="flex-1 rounded-lg border border-ink/15 px-3 py-1.5 text-xs uppercase"
+              />
+              {(restaurant.settings.promos || []).slice(0, 2).map((p) => (
+                <button
+                  key={p.code}
+                  type="button"
+                  onClick={() => setPromoCode(p.code)}
+                  className="rounded-lg bg-leaf px-2.5 py-1.5 text-[10px] font-bold text-moss"
+                >
+                  {p.code} (-{p.discountPct}%)
+                </button>
+              ))}
+            </div>
             <div className="mb-4 flex gap-2">
               {[0, 5, 10].map((rate) => (
                 <button
@@ -1333,6 +1606,26 @@ export default function GuestApp() {
                 </button>
               ))}
             </div>
+            {recommendations.filter((r) => itemCartQty(r._id) === 0 && !unavailableIds.includes(r._id)).length > 0 && (
+              <div className="mb-4 rounded-xl bg-paper p-2.5">
+                <p className="m-0 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-moss">Pairs great with…</p>
+                <div className="flex gap-2 overflow-x-auto">
+                  {recommendations
+                    .filter((r) => itemCartQty(r._id) === 0 && !unavailableIds.includes(r._id))
+                    .slice(0, 3)
+                    .map((rec) => (
+                      <button
+                        key={rec._id}
+                        type="button"
+                        onClick={() => addCartLine(rec, [])}
+                        className="shrink-0 rounded-lg border border-ink/10 bg-white px-2.5 py-1.5 text-left text-[10px] font-bold hover:border-moss"
+                      >
+                        + {rec.name} · {formatMoney(itemPrice(rec))}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
             <button
               onClick={() => void submitOrder()}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white"

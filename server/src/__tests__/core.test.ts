@@ -5,6 +5,10 @@ import { isValidObjectId, param, withMongoId } from '../lib/serializers.js';
 import { formatZodError } from '../lib/validate.js';
 import { parseCookies } from '../lib/cookies.js';
 import { generateTablePin, signTablePinToken, verifyTablePinCode, verifyTablePinToken } from '../lib/table-pin.js';
+import { inferCourseFromCategory } from '../lib/auto86.js';
+import { applyPromoCode, computeSurgeMinutes } from '../lib/restaurant-status.js';
+import { computeBlindCountVariance, computeOrderMargin, computePriceSpikePct, convertPurchaseQuantity, estimateDaysLeft } from '../lib/ledger.js';
+import { buildWhatsAppLink, normalizeGuestPhone } from '../lib/notifications.js';
 import { sanitizeHttpUrl } from '../lib/website-config.js';
 import { stripImageMetadata } from '../lib/strip-image-metadata.js';
 import { sanitizeValue } from '../middleware/security.js';
@@ -125,5 +129,65 @@ describe('security helpers', () => {
     const token = signTablePinToken('table123', pin);
     expect(verifyTablePinToken('table123', pin, token)).toBe(true);
     expect(verifyTablePinToken('table123', '9999', token)).toBe(pin === '9999');
+  });
+});
+
+describe('internal billing margin & CRM notifications', () => {
+  it('computes order COGS, gross profit, and margin % from recipe ingredients', () => {
+    const menuRecipes = new Map([
+      ['dish1', [{ ingredientId: 'ing1', quantity: 200 }, { ingredientId: 'ing2', quantity: 2 }]],
+    ]);
+    const ingredientCosts = new Map([
+      ['ing1', 0.25], // 200 * 0.25 = 50 per dish
+      ['ing2', 15],   // 2 * 15 = 30 per dish -> 80 total per dish
+    ]);
+    const result = computeOrderMargin(500, [{ itemId: 'dish1', quantity: 2 }], menuRecipes, ingredientCosts);
+    expect(result).toEqual({
+      revenueExTax: 500,
+      recipeCost: 160,
+      grossProfit: 340,
+      marginPct: 68,
+    });
+  });
+
+  it('normalizes 10-digit guest phone numbers and builds WhatsApp deep links', () => {
+    expect(normalizeGuestPhone('98765-43210')).toBe('919876543210');
+    expect(normalizeGuestPhone('+91 98765 43210')).toBe('919876543210');
+    const url = buildWhatsAppLink('9876543210', 'Your table T4 is ready!');
+    expect(url).toBe('https://wa.me/919876543210?text=Your%20table%20T4%20is%20ready!');
+  });
+
+  it('computes blind stock count variance and infers KDS courses', () => {
+    const variance = computeBlindCountVariance([
+      { ingredientId: '1', name: 'Paneer', unit: 'g', expectedStock: 1000, physicalStock: 850, costPerUnit: 0.4 },
+      { ingredientId: '2', name: 'Rice', unit: 'kg', expectedStock: 10, physicalStock: 10, costPerUnit: 60 },
+    ]);
+    expect(variance.totalVarianceValue).toBe(-60);
+    expect(variance.rows[0].varianceQty).toBe(-150);
+    expect(variance.rows[0].variancePct).toBe(-15);
+
+    expect(inferCourseFromCategory('Small plates')).toBe('starters');
+    expect(inferCourseFromCategory('Desserts')).toBe('desserts');
+    expect(inferCourseFromCategory('Drinks')).toBe('drinks');
+    expect(inferCourseFromCategory('Mains')).toBe('mains');
+  });
+
+  it('estimates days of stock left, price spike %, and purchase unit conversion', () => {
+    expect(estimateDaysLeft(1000, 3500)).toBe(2); // 3500 over 7 days = 500/day -> 2 days left
+    expect(estimateDaysLeft(100, 0)).toBeNull();
+    expect(computePriceSpikePct(236, 200)).toBe(18);
+    expect(computePriceSpikePct(190, 200)).toBe(0);
+    expect(convertPurchaseQuantity(5, 'kg', 'g')).toBe(5000);
+    expect(convertPurchaseQuantity(2, 'pcs', 'pcs', 24)).toBe(48);
+  });
+
+  it('calculates dynamic kitchen surge prep minutes and promo code discounts', () => {
+    expect(computeSurgeMinutes(12, 4)).toBe(12);
+    expect(computeSurgeMinutes(12, 10)).toBe(17);
+    expect(computeSurgeMinutes(12, 18)).toBe(22);
+
+    const promos = [{ code: 'LUNCH15', discountPct: 15, minOrder: 500, label: '15% off' }];
+    expect(applyPromoCode(1000, 'lunch15', promos)).toEqual({ discount: 150, appliedCode: 'LUNCH15' });
+    expect(applyPromoCode(300, 'LUNCH15', promos)).toEqual({ discount: 0, appliedCode: '' });
   });
 });

@@ -4,6 +4,7 @@ import type { Server as SocketServer } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
+import { computeOrderMargin, roundMoney } from '../lib/ledger.js';
 import { isValidObjectId, param, serializeOrder } from '../lib/serializers.js';
 import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
@@ -23,6 +24,120 @@ router.get('/billing/open', requireModulePermission('Billing'), asyncRoute(async
   });
   return res.json({ orders: orders.map(serializeOrder) });
 }));
+
+router.get(
+  '/billing/margin-summary',
+  requireModulePermission('Billing'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [openOrders, paidTodayOrders, menuItems, ingredients, inventoryAudits] = await Promise.all([
+      prisma.order.findMany({
+        where: {
+          restaurantId,
+          paymentStatus: { not: 'paid' },
+          status: { not: 'cancelled' },
+        },
+        include: { table: { select: { id: true, label: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.order.findMany({
+        where: {
+          restaurantId,
+          paymentStatus: 'paid',
+          status: { not: 'cancelled' },
+          OR: [{ paidAt: { gte: startOfToday } }, { createdAt: { gte: startOfToday } }],
+        },
+      }),
+      prisma.menuItem.findMany({
+        where: { restaurantId },
+        select: { id: true, recipe: true },
+      }),
+      prisma.ingredient.findMany({
+        where: { restaurantId },
+        select: { id: true, stock: true, lowStockThreshold: true, costPerUnit: true },
+      }),
+      prisma.auditLog.findMany({
+        where: {
+          restaurantId,
+          createdAt: { gte: startOfToday },
+          action: { startsWith: 'inventory.' },
+        },
+        select: { action: true, details: true },
+      }),
+    ]);
+
+    const menuRecipeMap = new Map(
+      menuItems.map((m) => [m.id, m.recipe.map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity }))]),
+    );
+    const ingredientCostMap = new Map(ingredients.map((i) => [i.id, i.costPerUnit]));
+
+    const openOrderMargins = openOrders.map((order) => {
+      const margin = computeOrderMargin(order.subtotal, order.items, menuRecipeMap, ingredientCostMap);
+      return {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        tableId: order.tableId,
+        tableLabel: order.table?.label || 'Table',
+        ...margin,
+      };
+    });
+
+    let collectionsTotal = 0;
+    let cashCollections = 0;
+    let digitalCollections = 0;
+    let revenueExTaxToday = 0;
+    let recipeCogsToday = 0;
+
+    for (const order of paidTodayOrders) {
+      collectionsTotal += order.total;
+      if ((order.paymentMethod || '').toLowerCase() === 'cash') {
+        cashCollections += order.total;
+      } else {
+        digitalCollections += order.total;
+      }
+      const margin = computeOrderMargin(order.subtotal, order.items, menuRecipeMap, ingredientCostMap);
+      revenueExTaxToday += margin.revenueExTax;
+      recipeCogsToday += margin.recipeCost;
+    }
+
+    const grossProfitToday = roundMoney(revenueExTaxToday - recipeCogsToday);
+    const marginPctToday = revenueExTaxToday > 0 ? roundMoney((grossProfitToday / revenueExTaxToday) * 100) : 0;
+
+    let inventoryStockValue = 0;
+    let lowStockCount = 0;
+    for (const ing of ingredients) {
+      inventoryStockValue += Math.max(0, ing.stock) * Math.max(0, ing.costPerUnit);
+      if (ing.stock <= ing.lowStockThreshold) lowStockCount += 1;
+    }
+
+    let inventoryPurchasesToday = 0;
+    for (const log of inventoryAudits) {
+      const match = /₹\s*([0-9]+(?:\.[0-9]+)?)/.exec(log.details);
+      if (match) inventoryPurchasesToday += Number(match[1]) || 0;
+    }
+
+    return res.json({
+      openOrders: openOrderMargins,
+      today: {
+        paidOrderCount: paidTodayOrders.length,
+        collectionsTotal: roundMoney(collectionsTotal),
+        cashCollections: roundMoney(cashCollections),
+        digitalCollections: roundMoney(digitalCollections),
+        revenueExTax: roundMoney(revenueExTaxToday),
+        recipeCogsToday: roundMoney(recipeCogsToday),
+        grossProfitToday,
+        marginPctToday,
+        inventoryStockValue: roundMoney(inventoryStockValue),
+        inventoryPurchasesToday: roundMoney(inventoryPurchasesToday),
+        lowStockCount,
+      },
+    });
+  }),
+);
 
 router.get('/payments/cash-requests', asyncRoute(async (req, res) => {
   const requests = await prisma.order.findMany({

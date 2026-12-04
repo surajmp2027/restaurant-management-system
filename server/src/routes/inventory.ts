@@ -2,9 +2,12 @@ import { Router } from 'express';
 import multer from 'multer';
 import { fileTypeFromBuffer } from 'file-type';
 import { z } from 'zod';
+import type { Server as SocketServer } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
+import { syncMenuAvailabilityFromStock } from '../lib/auto86.js';
+import { computeBlindCountVariance, computePriceSpikePct, estimateDaysLeft } from '../lib/ledger.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
 import { requireAnyModulePermission, requireModulePermission } from '../lib/staff-permissions.js';
@@ -20,7 +23,11 @@ const createIngredientSchema = z.object({
   lowStockThreshold: z.number().min(0).default(10),
   costPerUnit: z.number().min(0).default(0),
   supplier: z.string().trim().max(120).optional().default(''),
+  supplierPhone: z.string().trim().max(30).optional().default(''),
   barcode: z.string().trim().max(80).optional().default(''),
+  storageZone: z.enum(['Dry Store', 'Walk-in Fridge', 'Freezer', 'Bar', 'Prep Kitchen']).optional().default('Dry Store'),
+  parLevel: z.number().min(0).optional().default(0),
+  expiryDate: z.string().trim().max(32).optional().default(''),
 });
 
 const updateIngredientSchema = createIngredientSchema.partial().refine(
@@ -41,20 +48,53 @@ const batchReceiveSchema = z.object({
   })).min(1).max(100),
 });
 
-async function getInventoryExtraMap(restaurantId: string): Promise<Map<string, { supplier: string; barcode: string }>> {
-  const map = new Map<string, { supplier: string; barcode: string }>();
+interface InventoryExtra {
+  supplier: string;
+  supplierPhone: string;
+  barcode: string;
+  storageZone: string;
+  parLevel: number;
+  expiryDate: string;
+  prevCostPerUnit: number;
+}
+
+const DEFAULT_INV_EXTRA: InventoryExtra = {
+  supplier: '',
+  supplierPhone: '',
+  barcode: '',
+  storageZone: 'Dry Store',
+  parLevel: 0,
+  expiryDate: '',
+  prevCostPerUnit: 0,
+};
+
+function isExpiringWithin48h(expiryDate: string): boolean {
+  if (!expiryDate) return false;
+  const ts = Date.parse(expiryDate);
+  if (!Number.isFinite(ts)) return false;
+  const diffMs = ts - Date.now();
+  return diffMs <= 48 * 60 * 60 * 1000;
+}
+
+async function getInventoryExtraMap(restaurantId: string): Promise<Map<string, InventoryExtra>> {
+  const map = new Map<string, InventoryExtra>();
   try {
     const raw = (await prisma.$runCommandRaw({
       find: 'Ingredient',
       filter: { restaurantId: { $oid: restaurantId } },
-      projection: { supplier: 1, barcode: 1 },
-    })) as { cursor?: { firstBatch?: Array<{ _id?: { $oid?: string }; supplier?: unknown; barcode?: unknown }> } };
+      projection: { supplier: 1, supplierPhone: 1, barcode: 1, storageZone: 1, parLevel: 1, expiryDate: 1, prevCostPerUnit: 1 },
+    })) as { cursor?: { firstBatch?: Array<Record<string, unknown> & { _id?: { $oid?: string } }> } };
     for (const doc of raw?.cursor?.firstBatch || []) {
       const id = doc._id?.$oid;
       if (id) {
         map.set(id, {
           supplier: typeof doc.supplier === 'string' ? doc.supplier : '',
+          supplierPhone: typeof doc.supplierPhone === 'string' ? doc.supplierPhone : '',
           barcode: typeof doc.barcode === 'string' ? doc.barcode : '',
+          storageZone: typeof doc.storageZone === 'string' ? doc.storageZone : 'Dry Store',
+          parLevel: typeof doc.parLevel === 'number' ? doc.parLevel : 0,
+          expiryDate: typeof doc.expiryDate === 'string' ? doc.expiryDate : '',
+          prevCostPerUnit: typeof doc.prevCostPerUnit === 'number' ? doc.prevCostPerUnit : 0,
         });
       }
     }
@@ -64,10 +104,15 @@ async function getInventoryExtraMap(restaurantId: string): Promise<Map<string, {
   return map;
 }
 
-async function setInventoryExtra(id: string, patch: { supplier?: string; barcode?: string }): Promise<void> {
-  const fields: Record<string, string> = {};
+async function setInventoryExtra(id: string, patch: Partial<InventoryExtra>): Promise<void> {
+  const fields: Record<string, string | number> = {};
   if (patch.supplier !== undefined) fields.supplier = patch.supplier;
+  if (patch.supplierPhone !== undefined) fields.supplierPhone = patch.supplierPhone;
   if (patch.barcode !== undefined) fields.barcode = patch.barcode;
+  if (patch.storageZone !== undefined) fields.storageZone = patch.storageZone;
+  if (patch.parLevel !== undefined) fields.parLevel = patch.parLevel;
+  if (patch.expiryDate !== undefined) fields.expiryDate = patch.expiryDate;
+  if (patch.prevCostPerUnit !== undefined) fields.prevCostPerUnit = patch.prevCostPerUnit;
   if (Object.keys(fields).length === 0) return;
   await prisma.$runCommandRaw({
     update: 'Ingredient',
@@ -76,21 +121,46 @@ async function setInventoryExtra(id: string, patch: { supplier?: string; barcode
 }
 
 router.get('/', requireAnyModulePermission(['Inventory', 'Menu', 'Overview']), asyncRoute(async (req, res) => {
-  const [ingredients, extraMap] = await Promise.all([
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const [ingredients, extraMap, recentUsageLogs] = await Promise.all([
     prisma.ingredient.findMany({
       where: { restaurantId: req.auth!.restaurantId },
       orderBy: { name: 'asc' },
     }),
     getInventoryExtraMap(req.auth!.restaurantId),
+    prisma.auditLog.findMany({
+      where: {
+        restaurantId: req.auth!.restaurantId,
+        targetType: 'Ingredient',
+        createdAt: { gte: sevenDaysAgo },
+        action: { in: ['inventory.updated', 'inventory.waste'] },
+      },
+      select: { targetId: true, details: true },
+    }),
   ]);
+
+  const usageMap = new Map<string, number>();
+  for (const log of recentUsageLogs) {
+    const match = /\(-([0-9]+(?:\.[0-9]+)?)/.exec(log.details);
+    if (match && log.targetId) {
+      usageMap.set(log.targetId, (usageMap.get(log.targetId) || 0) + (Number(match[1]) || 0));
+    }
+  }
+
   return res.json({
     ingredients: withMongoIds(ingredients).map((item) => {
-      const extra = extraMap.get(item._id) || { supplier: '', barcode: '' };
+      const extra = extraMap.get(item._id) || DEFAULT_INV_EXTRA;
+      const sevenDayUsed = usageMap.get(item._id) || 0;
+      const daysLeft = estimateDaysLeft(item.stock, sevenDayUsed);
+      const priceSpikePct = computePriceSpikePct(item.costPerUnit, extra.prevCostPerUnit);
+      const expiringSoon = isExpiringWithin48h(extra.expiryDate);
       return {
         ...item,
-        supplier: extra.supplier,
-        barcode: extra.barcode,
+        ...extra,
         lowStock: item.stock <= item.lowStockThreshold,
+        daysLeft,
+        priceSpikePct,
+        expiringSoon,
       };
     }),
   });
@@ -102,11 +172,19 @@ router.post(
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(createIngredientSchema),
   asyncRoute(async (req, res) => {
-    const { supplier = '', barcode = '', ...prismaData } = req.body as z.infer<typeof createIngredientSchema>;
+    const {
+      supplier = '',
+      supplierPhone = '',
+      barcode = '',
+      storageZone = 'Dry Store',
+      parLevel = 0,
+      expiryDate = '',
+      ...prismaData
+    } = req.body as z.infer<typeof createIngredientSchema>;
     const ingredient = await prisma.ingredient.create({
       data: { ...prismaData, restaurantId: req.auth!.restaurantId },
     });
-    if (supplier || barcode) await setInventoryExtra(ingredient.id, { supplier, barcode });
+    await setInventoryExtra(ingredient.id, { supplier, supplierPhone, barcode, storageZone, parLevel, expiryDate, prevCostPerUnit: 0 });
     await recordAudit({
       restaurantId: req.auth!.restaurantId,
       actorId: req.auth!.id,
@@ -121,8 +199,16 @@ router.post(
       ingredient: {
         ...withMongoId(ingredient),
         supplier,
+        supplierPhone,
         barcode,
+        storageZone,
+        parLevel,
+        expiryDate,
+        prevCostPerUnit: 0,
         lowStock: ingredient.stock <= ingredient.lowStockThreshold,
+        daysLeft: null,
+        priceSpikePct: 0,
+        expiringSoon: isExpiringWithin48h(expiryDate),
       },
     });
   }),
@@ -141,16 +227,19 @@ router.patch(
     });
     if (!existing) return res.status(404).json({ error: 'Ingredient not found.' });
 
-    const { supplier, barcode, ...prismaData } = req.body as z.infer<typeof updateIngredientSchema>;
+    const { supplier, supplierPhone, barcode, storageZone, parLevel, expiryDate, ...prismaData } = req.body as z.infer<typeof updateIngredientSchema>;
+    const prevCostPatch =
+      prismaData.costPerUnit !== undefined && existing.costPerUnit > 0 && prismaData.costPerUnit !== existing.costPerUnit
+        ? { prevCostPerUnit: existing.costPerUnit }
+        : {};
     const ingredient = Object.keys(prismaData).length > 0
       ? await prisma.ingredient.update({ where: { id: existing.id }, data: prismaData })
       : existing;
-    if (supplier !== undefined || barcode !== undefined) {
-      await setInventoryExtra(ingredient.id, { supplier, barcode });
+    if (supplier !== undefined || supplierPhone !== undefined || barcode !== undefined || storageZone !== undefined || parLevel !== undefined || expiryDate !== undefined || Object.keys(prevCostPatch).length > 0) {
+      await setInventoryExtra(ingredient.id, { supplier, supplierPhone, barcode, storageZone, parLevel, expiryDate, ...prevCostPatch });
     }
-    const prevExtra = (await getInventoryExtraMap(req.auth!.restaurantId)).get(ingredient.id) || { supplier: '', barcode: '' };
+    const prevExtra = (await getInventoryExtraMap(req.auth!.restaurantId)).get(ingredient.id) || DEFAULT_INV_EXTRA;
     const currentSupplier = supplier !== undefined ? supplier : prevExtra.supplier;
-    const currentBarcode = barcode !== undefined ? barcode : prevExtra.barcode;
     const delta = ingredient.stock - existing.stock;
     const deltaLabel = delta > 0 ? ` (+${delta})` : delta < 0 ? ` (${delta})` : '';
 
@@ -165,12 +254,26 @@ router.patch(
       details: `${ingredient.name}: stock ${existing.stock} -> ${ingredient.stock} ${ingredient.unit}${deltaLabel}${currentSupplier ? ` · Supplier: ${currentSupplier}` : ''}`,
     });
 
+    await syncMenuAvailabilityFromStock(req.auth!.restaurantId, req.app.get('io') as SocketServer).catch(() => undefined);
+
+    const mergedExtra = {
+      ...prevExtra,
+      ...(supplier !== undefined ? { supplier } : {}),
+      ...(supplierPhone !== undefined ? { supplierPhone } : {}),
+      ...(barcode !== undefined ? { barcode } : {}),
+      ...(storageZone !== undefined ? { storageZone } : {}),
+      ...(parLevel !== undefined ? { parLevel } : {}),
+      ...(expiryDate !== undefined ? { expiryDate } : {}),
+      ...prevCostPatch,
+    };
+
     return res.json({
       ingredient: {
         ...withMongoId(ingredient),
-        supplier: currentSupplier,
-        barcode: currentBarcode,
+        ...mergedExtra,
         lowStock: ingredient.stock <= ingredient.lowStockThreshold,
+        priceSpikePct: computePriceSpikePct(ingredient.costPerUnit, mergedExtra.prevCostPerUnit),
+        expiringSoon: isExpiringWithin48h(mergedExtra.expiryDate),
       },
     });
   }),
@@ -377,6 +480,168 @@ router.post(
       : [];
 
     return res.json({ aiPowered: true, items });
+  }),
+);
+
+const blindCountSchema = z.object({
+  items: z.array(
+    z.object({
+      ingredientId: z.string().trim().min(1),
+      physicalStock: z.coerce.number().min(0),
+    }),
+  ).min(1).max(200),
+  applyUpdate: z.boolean().optional().default(true),
+});
+
+router.post(
+  '/blind-count',
+  requireModulePermission('Inventory'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'kitchen'),
+  validateBody(blindCountSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { items, applyUpdate } = req.body as z.infer<typeof blindCountSchema>;
+    const ids = items.map((i) => i.ingredientId).filter(isValidObjectId);
+    const ingredients = await prisma.ingredient.findMany({
+      where: { id: { in: ids }, restaurantId },
+    });
+    const byId = new Map(ingredients.map((i) => [i.id, i]));
+
+    const paired = items
+      .map((entry) => {
+        const ing = byId.get(entry.ingredientId);
+        if (!ing) return null;
+        return {
+          ingredientId: ing.id,
+          name: ing.name,
+          unit: ing.unit,
+          expectedStock: ing.stock,
+          physicalStock: entry.physicalStock,
+          costPerUnit: ing.costPerUnit,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const variance = computeBlindCountVariance(paired);
+
+    if (applyUpdate) {
+      for (const row of variance.rows) {
+        await prisma.ingredient.update({
+          where: { id: row.ingredientId },
+          data: { stock: row.physicalStock },
+        });
+      }
+      await syncMenuAvailabilityFromStock(restaurantId, req.app.get('io') as SocketServer).catch(() => undefined);
+    }
+
+    await recordAudit({
+      restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'inventory.blind_count',
+      targetType: 'Ingredient',
+      targetId: restaurantId,
+      details: `Blind stock count on ${variance.rows.length} item(s) · Net variance ₹${variance.totalVarianceValue}`,
+    });
+
+    return res.json(variance);
+  }),
+);
+
+const wasteSchema = z.object({
+  quantity: z.coerce.number().positive(),
+  reason: z.enum(['Expired', 'Spilled / Burnt', 'Prep Trim', 'Staff Meal', 'Spoiled']),
+  notes: z.string().trim().max(120).optional().default(''),
+});
+
+router.post(
+  '/:id/waste',
+  requireModulePermission('Inventory'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'kitchen'),
+  validateBody(wasteSchema),
+  asyncRoute(async (req, res) => {
+    const id = param(req.params.id);
+    if (!isValidObjectId(id)) return res.status(404).json({ error: 'Ingredient not found.' });
+    const existing = await prisma.ingredient.findFirst({
+      where: { id, restaurantId: req.auth!.restaurantId },
+    });
+    if (!existing) return res.status(404).json({ error: 'Ingredient not found.' });
+
+    const { quantity, reason, notes } = req.body as z.infer<typeof wasteSchema>;
+    const nextStock = Math.max(0, Number((existing.stock - quantity).toFixed(3)));
+    const updated = await prisma.ingredient.update({
+      where: { id: existing.id },
+      data: { stock: nextStock },
+    });
+    const lossValue = Math.round(quantity * existing.costPerUnit * 100) / 100;
+
+    await recordAudit({
+      restaurantId: req.auth!.restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'inventory.waste',
+      targetType: 'Ingredient',
+      targetId: updated.id,
+      details: `${updated.name}: ${reason} (-${quantity} ${updated.unit} · loss ₹${lossValue})${notes ? ` — ${notes}` : ''}`,
+    });
+
+    await syncMenuAvailabilityFromStock(req.auth!.restaurantId, req.app.get('io') as SocketServer).catch(() => undefined);
+    return res.json({ ingredient: { ...withMongoId(updated), lowStock: updated.stock <= updated.lowStockThreshold }, lossValue });
+  }),
+);
+
+const batchPrepSchema = z.object({
+  targetIngredientId: z.string().trim().min(1),
+  producedQuantity: z.coerce.number().positive(),
+  components: z.array(z.object({
+    ingredientId: z.string().trim().min(1),
+    quantity: z.coerce.number().positive(),
+  })).min(1).max(30),
+});
+
+router.post(
+  '/batch-prep',
+  requireModulePermission('Inventory'),
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'kitchen'),
+  validateBody(batchPrepSchema),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const { targetIngredientId, producedQuantity, components } = req.body as z.infer<typeof batchPrepSchema>;
+    if (!isValidObjectId(targetIngredientId)) return res.status(404).json({ error: 'Target prep item not found.' });
+    const target = await prisma.ingredient.findFirst({ where: { id: targetIngredientId, restaurantId } });
+    if (!target) return res.status(404).json({ error: 'Target prep item not found.' });
+
+    const compIds = components.map((c) => c.ingredientId).filter(isValidObjectId);
+    const rawItems = await prisma.ingredient.findMany({ where: { id: { in: compIds }, restaurantId } });
+    const byId = new Map(rawItems.map((i) => [i.id, i]));
+
+    for (const comp of components) {
+      const ing = byId.get(comp.ingredientId);
+      if (!ing) continue;
+      const next = Math.max(0, Number((ing.stock - comp.quantity).toFixed(3)));
+      await prisma.ingredient.update({ where: { id: ing.id }, data: { stock: next } });
+    }
+
+    const updatedTarget = await prisma.ingredient.update({
+      where: { id: target.id },
+      data: { stock: Number((target.stock + producedQuantity).toFixed(3)) },
+    });
+
+    await recordAudit({
+      restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'inventory.batch_prep',
+      targetType: 'Ingredient',
+      targetId: target.id,
+      details: `Batch prep: produced +${producedQuantity} ${target.unit} of ${target.name} from ${components.length} ingredient(s)`,
+    });
+
+    await syncMenuAvailabilityFromStock(restaurantId, req.app.get('io') as SocketServer).catch(() => undefined);
+    return res.json({ ok: true, target: withMongoId(updatedTarget) });
   }),
 );
 

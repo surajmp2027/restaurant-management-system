@@ -144,6 +144,7 @@ export function HotelWebsiteView({
     partySize: '2',
     reservedFrom: '19:30',
     reservedTo: '',
+    preferredZone: 'Main Hall',
     notes: '',
   });
   const [bookingBusy, setBookingBusy] = useState(false);
@@ -155,6 +156,12 @@ export function HotelWebsiteView({
     reservedFrom: string;
     reservedTo: string;
   } | null>(null);
+  const [takeawayOpen, setTakeawayOpen] = useState(false);
+  const [takeawayName, setTakeawayName] = useState('');
+  const [takeawayPhone, setTakeawayPhone] = useState('');
+  const [takeawayQty, setTakeawayQty] = useState<Record<string, number>>({});
+  const [takeawayToken, setTakeawayToken] = useState('');
+  const [takeawayBusy, setTakeawayBusy] = useState(false);
 
   const baseMenu = useMemo(() => {
     const allowed = website.featuredCategories || [];
@@ -247,11 +254,12 @@ export function HotelWebsiteView({
           partySize: Number(bookingForm.partySize),
           reservedFrom: bookingForm.reservedFrom,
           reservedTo: bookingForm.reservedTo || undefined,
-          notes: bookingForm.notes,
+          preferredZone: bookingForm.preferredZone,
+          notes: bookingForm.notes ? `[${bookingForm.preferredZone}] ${bookingForm.notes}` : `Zone: ${bookingForm.preferredZone}`,
         },
       });
       setBookingSuccess(res.reservation);
-      setBookingForm({ guestName: '', phone: '', partySize: '2', reservedFrom: '19:30', reservedTo: '', notes: '' });
+      setBookingForm({ guestName: '', phone: '', partySize: '2', reservedFrom: '19:30', reservedTo: '', preferredZone: 'Main Hall', notes: '' });
     } catch (err) {
       setBookingError(err instanceof Error ? err.message : 'Could not complete table booking.');
     } finally {
@@ -484,6 +492,25 @@ export function HotelWebsiteView({
               <p className="m-0 pt-2 text-[11px] font-semibold opacity-65">
                 Instant table confirmation · Zero booking fees · Direct with {restaurant.name}
               </p>
+              {!previewMode && (
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => { setTakeawayOpen(true); setTakeawayToken(''); }}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${theme.accent}`}
+                  >
+                    Order Takeaway / Pickup
+                  </button>
+                  <a
+                    href={`/display/${encodeURIComponent(restaurant.slug)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-xl border border-current/20 px-3.5 py-2 text-xs font-bold no-underline opacity-85 hover:opacity-100"
+                  >
+                    Live Pickup Queue
+                  </a>
+                </div>
+              )}
             </div>
             <form onSubmit={(e) => void submitBooking(e)} className={compactPreview ? 'space-y-3' : 'space-y-3 md:col-span-3'}>
               {bookingSuccess && (
@@ -562,6 +589,30 @@ export function HotelWebsiteView({
                       className="mt-1 w-full rounded-xl border border-current/15 bg-transparent px-2.5 py-2.5 text-xs font-normal"
                     />
                   </label>
+                </div>
+              </div>
+              <div>
+                <p className="m-0 mb-1.5 text-[11px] font-bold">Preferred seating zone (floor preview)</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    { id: 'Window', hint: 'Natural light' },
+                    { id: 'Patio', hint: 'Open air' },
+                    { id: 'Quiet Corner', hint: 'Private booth' },
+                    { id: 'Main Hall', hint: 'Lively dining' },
+                  ].map((zone) => {
+                    const active = bookingForm.preferredZone === zone.id;
+                    return (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        onClick={() => setBookingForm({ ...bookingForm, preferredZone: zone.id })}
+                        className={`rounded-xl border px-3 py-2 text-left text-xs transition ${active ? 'border-emerald-600 bg-emerald-500/15 font-bold' : 'border-current/15 opacity-75 hover:opacity-100'}`}
+                      >
+                        <span className="block">{zone.id}</span>
+                        <small className="text-[10px] opacity-70">{zone.hint}</small>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <label className="block text-[11px] font-bold">
@@ -988,6 +1039,77 @@ export function HotelWebsiteView({
           ctaHref={showBooking ? '#reserve' : '#menu'}
           ctaLabel={showBooking ? 'Book a table' : 'Browse menu'}
         />
+      )}
+      {takeawayOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 text-slate-900">
+          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-3 flex items-start justify-between">
+              <div>
+                <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-emerald-700">Self-Pickup / Parcel</p>
+                <h3 className="m-0 mt-0.5 font-display text-xl font-extrabold">Order Takeaway</h3>
+              </div>
+              <button type="button" onClick={() => setTakeawayOpen(false)} className="rounded px-2 py-1 text-xs font-bold">✕</button>
+            </header>
+            {takeawayToken ? (
+              <div className="rounded-xl bg-emerald-50 p-4 text-center">
+                <p className="m-0 text-xs font-semibold text-emerald-800">Your Pickup Token</p>
+                <b className="my-2 block font-mono text-3xl font-extrabold text-emerald-900">{takeawayToken}</b>
+                <a href={`/display/${encodeURIComponent(restaurant.slug)}`} target="_blank" rel="noreferrer" className="text-xs font-bold text-emerald-700 underline">
+                  Watch live pickup queue →
+                </a>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <input
+                  value={takeawayName}
+                  onChange={(e) => setTakeawayName(e.target.value)}
+                  placeholder="Your name"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                />
+                <input
+                  value={takeawayPhone}
+                  onChange={(e) => setTakeawayPhone(e.target.value)}
+                  placeholder="Phone (optional)"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                />
+                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-100 p-2">
+                  {menu.slice(0, 20).map((m) => (
+                    <div key={m._id} className="flex items-center justify-between gap-2">
+                      <span className="truncate">{m.name} · ₹{m.effectivePrice ?? m.price}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button type="button" onClick={() => setTakeawayQty((q) => ({ ...q, [m._id]: Math.max(0, (q[m._id] || 0) - 1) }))} className="rounded border px-2 py-0.5 font-bold">−</button>
+                        <b className="w-4 text-center">{takeawayQty[m._id] || 0}</b>
+                        <button type="button" onClick={() => setTakeawayQty((q) => ({ ...q, [m._id]: (q[m._id] || 0) + 1 }))} className="rounded border px-2 py-0.5 font-bold">+</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={takeawayBusy}
+                  onClick={async () => {
+                    const items = Object.entries(takeawayQty).filter(([, q]) => q > 0).map(([itemId, quantity]) => ({ itemId, quantity }));
+                    if (!items.length) return;
+                    setTakeawayBusy(true);
+                    try {
+                      const res = await apiFetch<{ token: string }>(`/public/site/${encodeURIComponent(restaurant.slug)}/takeaway`, {
+                        method: 'POST',
+                        body: { guestName: takeawayName || 'Takeaway Guest', phone: takeawayPhone, items },
+                      });
+                      setTakeawayToken(res.token);
+                      setTakeawayQty({});
+                    } finally {
+                      setTakeawayBusy(false);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-slate-900 py-3 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {takeawayBusy ? 'Placing takeaway…' : 'Place takeaway & get token'}
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
       )}
     </div>
   );

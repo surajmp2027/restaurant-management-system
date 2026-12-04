@@ -161,4 +161,14 @@ html.dark *::-webkit-scrollbar-thumb { background: rgba(230, 239, 233, 0.22); }
     height: auto !important;
     padding: 0 !important;
   }
+  .thermal-80mm {
+    width: 78mm !important;
+    max-width: 78mm !important;
+    margin: 0 auto !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'websone-pwa-v1';
+const CACHE_NAME = 'websone-pwa-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -38,8 +38,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest') {
+  // Stale-while-revalidate for static assets & dish/hero images
+  if (
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/images/') ||
+    url.pathname.startsWith('/uploads/') ||
+    url.pathname === '/manifest.webmanifest'
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         const fetched = fetch(req)

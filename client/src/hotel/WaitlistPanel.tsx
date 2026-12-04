@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, CalendarClock, Check, Plus, Users, X } from 'lucide-react';
+import { Bell, CalendarClock, Check, MessageCircle, Plus, Star, Users, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { PaginationBar, usePagination } from '../components/Pagination';
 
@@ -19,6 +19,19 @@ type WaitlistEntry = {
 };
 
 type TableOption = { _id: string; label: string; floor: string; seats: number };
+type CrmGuest = {
+  phoneKey: string;
+  guestName: string;
+  phone: string;
+  visitCount: number;
+  seatedCount: number;
+  lastVisitAt: string;
+  favoriteDish: string;
+  birthday: string;
+  vip: boolean;
+  crmNotes: string;
+  lastTableLabel: string;
+};
 
 const token = () => localStorage.getItem('websone-token') || '';
 
@@ -33,6 +46,19 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
   const [reservedFrom, setReservedFrom] = useState('');
   const [reservedTo, setReservedTo] = useState('');
   const [loading, setLoading] = useState(true);
+  const [panelTab, setPanelTab] = useState<'queue' | 'crm'>('queue');
+  const [crmGuests, setCrmGuests] = useState<CrmGuest[]>([]);
+  const [editingPhone, setEditingPhone] = useState<string | null>(null);
+  const [crmDraft, setCrmDraft] = useState({ favoriteDish: '', birthday: '', vip: false, crmNotes: '' });
+
+  const loadCrm = async () => {
+    try {
+      const res = await apiFetch<{ guests: CrmGuest[] }>('/waitlist/crm');
+      setCrmGuests(res.guests || []);
+    } catch {
+      // Non-blocking
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -107,13 +133,140 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
 
   return (
     <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel">
-      <header className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Users size={16} className="text-moss" />
-          <h3 className="m-0 text-sm font-bold">Walk-in waitlist &amp; table pre-bookings</h3>
-        </div>
-        <span className="rounded-full bg-paper px-2.5 py-1 text-[10px] font-bold">{entries.length} waiting</span>
-      </header>
+        <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users size={16} className="text-moss" />
+            <h3 className="m-0 text-sm font-bold">Walk-in waitlist, pre-bookings &amp; CRM</h3>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPanelTab('queue')}
+              className={`rounded-full px-3 py-1 text-[10px] font-bold ${panelTab === 'queue' ? 'bg-ink text-white' : 'bg-paper text-ink/60'}`}
+            >
+              Queue ({entries.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPanelTab('crm'); void loadCrm(); }}
+              className={`rounded-full px-3 py-1 text-[10px] font-bold ${panelTab === 'crm' ? 'bg-moss text-white' : 'bg-paper text-ink/60'}`}
+            >
+              Repeat Guests &amp; CRM
+            </button>
+          </div>
+        </header>
+        {panelTab === 'crm' ? (
+          <div className="space-y-2">
+            {crmGuests.length === 0 ? (
+              <p className="py-4 text-center text-xs text-ink/45">No repeat guest phone records yet. Guests added with phone numbers appear here automatically.</p>
+            ) : (
+              crmGuests.map((guest) => (
+                <div key={guest.phoneKey} className="rounded-lg border border-ink/10 bg-paper p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b>{guest.guestName}</b>
+                      <span className="text-ink/55">{guest.phone}</span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[9px] font-bold text-moss">
+                        {guest.visitCount} visit{guest.visitCount > 1 ? 's' : ''}
+                      </span>
+                      {guest.vip && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800">
+                          <Star size={9} /> VIP
+                        </span>
+                      )}
+                      {guest.favoriteDish && <span className="text-[10px] text-ink/65">Fav: {guest.favoriteDish}</span>}
+                      {guest.birthday && <span className="text-[10px] text-ink/55">🎂 {guest.birthday}</span>}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={`https://wa.me/${guest.phoneKey}?text=${encodeURIComponent(`Hi ${guest.guestName}, we'd love to welcome you back!`)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded border border-moss/30 bg-white px-2 py-1 text-[10px] font-bold text-moss no-underline hover:bg-leaf/40"
+                      >
+                        <MessageCircle size={11} /> WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingPhone === guest.phoneKey) {
+                            setEditingPhone(null);
+                          } else {
+                            setEditingPhone(guest.phoneKey);
+                            setCrmDraft({
+                              favoriteDish: guest.favoriteDish || '',
+                              birthday: guest.birthday || '',
+                              vip: guest.vip,
+                              crmNotes: guest.crmNotes || '',
+                            });
+                          }
+                        }}
+                        className="rounded border border-ink/15 bg-white px-2 py-1 text-[10px] font-bold"
+                      >
+                        {editingPhone === guest.phoneKey ? 'Close' : 'Edit CRM'}
+                      </button>
+                    </div>
+                  </div>
+                  {guest.crmNotes && editingPhone !== guest.phoneKey && (
+                    <p className="mb-0 mt-1 text-[10px] text-ink/55">{guest.crmNotes}</p>
+                  )}
+                  {editingPhone === guest.phoneKey && (
+                    <div className="mt-2.5 grid gap-2 border-t border-ink/10 pt-2.5 sm:grid-cols-4">
+                      <input
+                        value={crmDraft.favoriteDish}
+                        onChange={(e) => setCrmDraft((d) => ({ ...d, favoriteDish: e.target.value }))}
+                        placeholder="Favorite dish"
+                        className="rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+                      />
+                      <input
+                        value={crmDraft.birthday}
+                        onChange={(e) => setCrmDraft((d) => ({ ...d, birthday: e.target.value }))}
+                        placeholder="Birthday (e.g. 14 Aug)"
+                        className="rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+                      />
+                      <input
+                        value={crmDraft.crmNotes}
+                        onChange={(e) => setCrmDraft((d) => ({ ...d, crmNotes: e.target.value }))}
+                        placeholder="Preferences / notes"
+                        className="rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-1 text-[10px] font-bold">
+                          <input
+                            type="checkbox"
+                            checked={crmDraft.vip}
+                            onChange={(e) => setCrmDraft((d) => ({ ...d, vip: e.target.checked }))}
+                          />
+                          VIP
+                        </label>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiFetch(`/waitlist/crm/${encodeURIComponent(guest.phoneKey)}`, {
+                                method: 'PATCH',
+                                body: crmDraft,
+                              });
+                              setEditingPhone(null);
+                              notify(`Saved CRM profile for ${guest.guestName}`);
+                              void loadCrm();
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Could not save CRM profile.');
+                            }
+                          }}
+                          className="rounded bg-ink px-2.5 py-1 text-[10px] font-bold text-white"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <>
 
       <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
         <input value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Guest name *" className="rounded-lg border border-ink/10 px-3 py-2 text-xs lg:col-span-2" />
@@ -157,6 +310,30 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
                   {entry.status === 'notified' && <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[9px] font-bold text-coral">Notified</span>}
                 </div>
                 <div className="flex gap-1.5">
+                  {entry.phone && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await apiFetch<{ sent: boolean; whatsappUrl: string; detail: string }>(`/waitlist/${entry._id}/notify-guest`, {
+                            method: 'POST',
+                            body: { channel: 'whatsapp' },
+                          });
+                          notify(res.detail);
+                          if (!res.sent && res.whatsappUrl) {
+                            window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
+                          }
+                          void load();
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : 'Could not notify guest.');
+                        }
+                      }}
+                      className="flex items-center gap-1 rounded border border-moss/30 bg-leaf/40 px-2 py-1 text-[10px] font-bold text-moss"
+                      title="Send WhatsApp/SMS table-ready alert"
+                    >
+                      <MessageCircle size={11} /> WhatsApp
+                    </button>
+                  )}
                   <button onClick={() => void setStatus(entry._id, 'notified')} className="flex items-center gap-1 rounded border border-ink/15 px-2 py-1 text-[10px] font-bold">
                     <Bell size={11} /> Notify
                   </button>
@@ -180,6 +357,8 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
             onPageSizeChange={waitlistPagination.setPageSize}
           />
         </>
+      )}
+      </>
       )}
     </section>
   );

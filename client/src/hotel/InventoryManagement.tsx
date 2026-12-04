@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check, FileSpreadsheet, History, Package, Plus, ScanBarcode, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Camera, ChefHat, Check, ClipboardCheck, FileSpreadsheet, Flame, History, MessageCircle, Package, Plus, ScanBarcode, Search, ShoppingCart, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '../api';
 import { PaginationBar, usePagination } from '../components/Pagination';
 
@@ -11,7 +11,14 @@ type Ingredient = {
   lowStockThreshold: number;
   costPerUnit: number;
   supplier?: string;
+  supplierPhone?: string;
   barcode?: string;
+  storageZone?: string;
+  parLevel?: number;
+  expiryDate?: string;
+  daysLeft?: number | null;
+  priceSpikePct?: number;
+  expiringSoon?: boolean;
   lowStock?: boolean;
 };
 
@@ -39,13 +46,50 @@ const token = () => localStorage.getItem('websone-token') || '';
 
 export default function InventoryManagement() {
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
-  const invPagination = usePagination(ingredients, 10);
+  const [invSearch, setInvSearch] = useState('');
+  const [zoneFilter, setZoneFilter] = useState<string>('All');
+  const filteredIngredients = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return ingredients.filter((item) => {
+      if (q && !`${item.name} ${item.supplier || ''} ${item.storageZone || ''}`.toLowerCase().includes(q)) return false;
+      if (zoneFilter === 'Low Stock') return Boolean(item.lowStock);
+      if (zoneFilter === 'Expiring Soon') return Boolean(item.expiringSoon);
+      if (zoneFilter !== 'All') return (item.storageZone || 'Dry Store') === zoneFilter;
+      return true;
+    });
+  }, [ingredients, invSearch, zoneFilter]);
+  const invPagination = usePagination(filteredIngredients, 10);
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<Ingredient['unit']>('g');
   const [stock, setStock] = useState('1000');
   const [threshold, setThreshold] = useState('200');
   const [cost, setCost] = useState('0.5');
   const [supplier, setSupplier] = useState('');
+  const [supplierPhone, setSupplierPhone] = useState('');
+  const [storageZone, setStorageZone] = useState('Dry Store');
+  const [parLevel, setParLevel] = useState('0');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [convQty, setConvQty] = useState('');
+  const [convFromUnit, setConvFromUnit] = useState<Ingredient['unit']>('kg');
+  const [convPackSize, setConvPackSize] = useState('1');
+  const [wasteItem, setWasteItem] = useState<Ingredient | null>(null);
+  const [wasteQty, setWasteQty] = useState('1');
+  const [wasteReason, setWasteReason] = useState<'Expired' | 'Spilled / Burnt' | 'Prep Trim' | 'Staff Meal' | 'Spoiled'>('Expired');
+  const [wasteNotes, setWasteNotes] = useState('');
+  const [wasteBusy, setWasteBusy] = useState(false);
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
+  const [showBatchPrepModal, setShowBatchPrepModal] = useState(false);
+  const [prepTargetId, setPrepTargetId] = useState('');
+  const [prepProducedQty, setPrepProducedQty] = useState('5000');
+  const [prepComponents, setPrepComponents] = useState<Array<{ ingredientId: string; quantity: string }>>([]);
+  const [prepBusy, setPrepBusy] = useState(false);
+  const [showBlindModal, setShowBlindModal] = useState(false);
+  const [blindCounts, setBlindCounts] = useState<Record<string, string>>({});
+  const [blindResult, setBlindResult] = useState<{
+    totalVarianceValue: number;
+    rows: Array<{ ingredientId: string; name: string; unit: string; expectedStock: number; physicalStock: number; varianceQty: number; varianceValue: number; variancePct: number }>;
+  } | null>(null);
+  const [blindSubmitting, setBlindSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -120,11 +164,17 @@ export default function InventoryManagement() {
           lowStockThreshold: Number(threshold),
           costPerUnit: Number(cost),
           supplier: supplier.trim(),
+          supplierPhone: supplierPhone.trim(),
+          storageZone,
+          parLevel: Number(parLevel) || 0,
+          expiryDate,
         },
       });
       setIngredients((cur) => [...cur, res.ingredient].sort((a, b) => a.name.localeCompare(b.name)));
       setName('');
       setSupplier('');
+      setSupplierPhone('');
+      setExpiryDate('');
       setFieldErrors({});
       setError('');
       setNotice(`${res.ingredient.name} added to inventory`);
@@ -403,6 +453,33 @@ export default function InventoryManagement() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowPurchaseModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
+          >
+            <ShoppingCart size={14} className="text-moss" /> Purchase list
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!prepTargetId && ingredients.length > 0) setPrepTargetId(ingredients[0]._id);
+              if (prepComponents.length === 0 && ingredients.length > 1) {
+                setPrepComponents([{ ingredientId: ingredients[1]._id, quantity: '500' }]);
+              }
+              setShowBatchPrepModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
+          >
+            <ChefHat size={14} className="text-moss" /> Batch prep
+          </button>
+          <button
+            type="button"
+            onClick={() => { setShowBlindModal(true); setBlindResult(null); }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
+          >
+            <ClipboardCheck size={14} className="text-moss" /> Blind stock count
+          </button>
+          <button
+            type="button"
             onClick={() => setShowBarcodeModal(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
           >
@@ -606,15 +683,98 @@ export default function InventoryManagement() {
             />
             {fieldErrors.cost && <span className="mt-0.5 block text-[10px] font-normal text-coral">{fieldErrors.cost}</span>}
           </label>
-          <label className="block text-[10px] font-bold sm:col-span-2 lg:col-span-4">
+          <label className="block text-[10px] font-bold sm:col-span-2 lg:col-span-2">
             Supplier (optional)
             <input
               value={supplier}
               onChange={(e) => setSupplier(e.target.value)}
-              placeholder="e.g. Metro Cash & Carry, FreshFarm Foods"
+              placeholder="e.g. FreshFarm Foods"
               className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
             />
           </label>
+          <label className="block text-[10px] font-bold sm:col-span-2 lg:col-span-2">
+            Supplier WhatsApp (optional)
+            <input
+              value={supplierPhone}
+              onChange={(e) => setSupplierPhone(e.target.value)}
+              placeholder="+91 98..."
+              className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+            />
+          </label>
+          <label className="block text-[10px] font-bold">
+            Storage zone
+            <select
+              value={storageZone}
+              onChange={(e) => setStorageZone(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-ink/15 bg-white px-2.5 py-2 text-xs font-normal"
+            >
+              {['Dry Store', 'Walk-in Fridge', 'Freezer', 'Bar', 'Prep Kitchen'].map((z) => (
+                <option key={z} value={z}>{z}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-[10px] font-bold">
+            Par level ({unit})
+            <input
+              type="number"
+              min={0}
+              value={parLevel}
+              onChange={(e) => setParLevel(e.target.value)}
+              placeholder="Ideal stock"
+              className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+            />
+          </label>
+          <label className="block text-[10px] font-bold">
+            Expiry date (FEFO)
+            <input
+              type="date"
+              value={expiryDate}
+              onChange={(e) => setExpiryDate(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-ink/15 px-2.5 py-2 text-xs font-normal"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-paper p-2.5 text-[10px] sm:col-span-2 lg:col-span-6">
+            <b className="text-moss">Unit converter:</b>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={convQty}
+              onChange={(e) => setConvQty(e.target.value)}
+              placeholder="Purchase qty"
+              className="w-24 rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+            />
+            <select
+              value={convFromUnit}
+              onChange={(e) => setConvFromUnit(e.target.value as Ingredient['unit'])}
+              className="rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+            >
+              {['kg', 'g', 'l', 'ml', 'pcs'].map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+            <span>× pack</span>
+            <input
+              type="number"
+              min={1}
+              value={convPackSize}
+              onChange={(e) => setConvPackSize(e.target.value)}
+              className="w-16 rounded border border-ink/15 bg-white px-2 py-1 text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const raw = (Number(convQty) || 0) * Math.max(1, Number(convPackSize) || 1);
+                let out = raw;
+                if (convFromUnit === 'kg' && unit === 'g') out = raw * 1000;
+                else if (convFromUnit === 'g' && unit === 'kg') out = raw / 1000;
+                else if (convFromUnit === 'l' && unit === 'ml') out = raw * 1000;
+                else if (convFromUnit === 'ml' && unit === 'l') out = raw / 1000;
+                setStock(String(Math.round(out * 1000) / 1000));
+              }}
+              className="rounded bg-ink px-2.5 py-1 text-[10px] font-bold text-white"
+            >
+              Apply to opening stock ({unit})
+            </button>
+          </div>
           <div className="flex items-end lg:col-span-2">
             <button
               onClick={() => void addIngredient()}
@@ -626,8 +786,49 @@ export default function InventoryManagement() {
         </div>
       </section>
 
+      {ingredients.some((i) => i.expiringSoon) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+          <span>
+            <b>FEFO Alert:</b> {ingredients.filter((i) => i.expiringSoon).length} ingredient(s) expiring within 48 hours — use first!
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoneFilter('Expiring Soon')}
+            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-bold text-white"
+          >
+            View expiring items
+          </button>
+        </div>
+      )}
+
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink/5 bg-white p-3 shadow-panel">
+        <div className="relative min-w-[200px] flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/45" />
+          <input
+            value={invSearch}
+            onChange={(e) => setInvSearch(e.target.value)}
+            placeholder="Search ingredient, supplier, or zone…"
+            className="w-full rounded-lg border border-ink/10 py-2 pl-8 pr-3 text-xs outline-none focus:border-moss"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {['All', 'Low Stock', 'Expiring Soon', 'Dry Store', 'Walk-in Fridge', 'Freezer', 'Bar', 'Prep Kitchen'].map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setZoneFilter(tab)}
+              className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${zoneFilter === tab ? 'bg-ink text-white' : 'bg-paper text-ink/65 hover:text-ink'}`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {loading ? (
-        <p className="rounded-xl bg-white p-8 text-center text-xs text-ink/50">Loading inventory…</p>
+        <div className="animate-pulse space-y-2 rounded-xl bg-white p-4">
+          {[1, 2, 3, 4].map((i) => <div key={i} className="h-14 rounded-lg bg-paper" />)}
+        </div>
       ) : (
         <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
           <div className="divide-y divide-ink/5">
@@ -643,6 +844,26 @@ export default function InventoryManagement() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <b className="text-xs">{item.name}</b>
+                    {item.storageZone && (
+                      <span className="rounded-full bg-paper px-2 py-0.5 text-[9px] font-semibold text-ink/60">
+                        {item.storageZone}
+                      </span>
+                    )}
+                    {item.expiringSoon && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800">
+                        Use First (FEFO) · {item.expiryDate}
+                      </span>
+                    )}
+                    {item.daysLeft !== null && item.daysLeft !== undefined && (
+                      <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${item.daysLeft <= 2 ? 'bg-orange-100 text-coral' : 'bg-leaf/60 text-moss'}`}>
+                        ~{item.daysLeft}d left
+                      </span>
+                    )}
+                    {(item.priceSpikePct || 0) > 10 && (
+                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[9px] font-bold text-coral">
+                        ↑ +{item.priceSpikePct}% rate hike
+                      </span>
+                    )}
                     {item.supplier && (
                       <span className="rounded-full bg-paper px-2 py-0.5 text-[9px] font-semibold text-ink/70">
                         Supplier: {item.supplier}
@@ -654,6 +875,25 @@ export default function InventoryManagement() {
                   </small>
                 </div>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  {item.lowStock && item.supplierPhone && (
+                    <a
+                      href={`https://wa.me/${item.supplierPhone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(`Hi${item.supplier ? ` ${item.supplier}` : ''}, please restock ${Math.max(1, Math.ceil(item.lowStockThreshold * 2 - item.stock))} ${item.unit} of ${item.name}.`)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded border border-moss/30 bg-leaf/50 px-2 py-1 text-[10px] font-bold text-moss no-underline hover:bg-leaf"
+                      title="Order restock via WhatsApp"
+                    >
+                      <MessageCircle size={11} /> Restock
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setWasteItem(item); setWasteQty('1'); setWasteNotes(''); }}
+                    className="flex items-center gap-1 rounded border border-coral/30 bg-orange-50/60 px-2 py-1 text-[10px] font-bold text-coral hover:bg-orange-100"
+                    title="Log wastage, spoilage, or staff meal"
+                  >
+                    <Flame size={11} /> Waste
+                  </button>
                   <button
                     onClick={() => void openDetails(item)}
                     className="flex items-center gap-1 rounded border border-ink/15 px-2 py-1 text-[10px] font-bold hover:bg-paper"
@@ -872,6 +1112,319 @@ export default function InventoryManagement() {
             <footer className="mt-3 flex justify-end gap-2">
               <button type="button" onClick={() => setShowCsvModal(false)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">Cancel</button>
               <button type="button" onClick={() => importCsvLines(csvText)} className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white">Load into batch</button>
+            </footer>
+          </section>
+        </div>
+      )}
+      {showBlindModal && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-3 flex items-start justify-between gap-3 border-b border-ink/10 pb-3">
+              <div>
+                <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">Anti-Pilferage Audit</p>
+                <h2 className="m-0 mt-1 font-display text-xl font-extrabold">Blind Stock Count</h2>
+                <p className="m-0 mt-0.5 text-xs text-ink/55">Enter physical closing counts without viewing expected stock. Variance is revealed after submission.</p>
+              </div>
+              <button type="button" onClick={() => setShowBlindModal(false)} aria-label="Close"><X size={18} /></button>
+            </header>
+            {blindResult ? (
+              <div className="flex-1 space-y-3 overflow-y-auto">
+                <div className="rounded-xl bg-paper p-3 text-xs">
+                  <span>Net stock variance value: </span>
+                  <b className={blindResult.totalVarianceValue < 0 ? 'text-coral' : 'text-moss'}>
+                    {blindResult.totalVarianceValue < 0 ? `-₹${Math.abs(blindResult.totalVarianceValue)}` : `+₹${blindResult.totalVarianceValue}`}
+                  </b>
+                </div>
+                <div className="divide-y divide-ink/10 rounded-xl border border-ink/10">
+                  {blindResult.rows.map((r) => (
+                    <div key={r.ingredientId} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div>
+                        <b>{r.name}</b>
+                        <small className="ml-2 text-ink/55">Expected {r.expectedStock} {r.unit} · Counted {r.physicalStock} {r.unit}</small>
+                      </div>
+                      <b className={r.varianceQty < 0 ? 'text-coral' : 'text-moss'}>
+                        {r.varianceQty > 0 ? `+${r.varianceQty}` : r.varianceQty} {r.unit} ({r.variancePct}%) · ₹{r.varianceValue}
+                      </b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+                {ingredients.map((item) => (
+                  <div key={item._id} className="flex items-center justify-between gap-3 rounded-lg border border-ink/10 px-3 py-2 text-xs">
+                    <span><b>{item.name}</b> <small className="text-ink/50">({item.unit})</small></span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder={`Physical ${item.unit}`}
+                      value={blindCounts[item._id] ?? ''}
+                      onChange={(e) => setBlindCounts((cur) => ({ ...cur, [item._id]: e.target.value }))}
+                      className="w-32 rounded-lg border border-ink/15 px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <footer className="mt-4 flex justify-end gap-2 border-t border-ink/10 pt-3">
+              <button type="button" onClick={() => setShowBlindModal(false)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">
+                Close
+              </button>
+              {!blindResult && (
+                <button
+                  type="button"
+                  disabled={blindSubmitting}
+                  onClick={async () => {
+                    const items = Object.entries(blindCounts)
+                      .filter(([, val]) => val !== '')
+                      .map(([ingredientId, val]) => ({ ingredientId, physicalStock: Number(val) || 0 }));
+                    if (!items.length) return setError('Enter at least one physical count.');
+                    setBlindSubmitting(true);
+                    try {
+                      const res = await apiFetch<typeof blindResult>('/inventory/blind-count', {
+                        method: 'POST',
+                        token: token(),
+                        body: { items, applyUpdate: true },
+                      });
+                      setBlindResult(res);
+                      void load();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Blind count failed.');
+                    } finally {
+                      setBlindSubmitting(false);
+                    }
+                  }}
+                  className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {blindSubmitting ? 'Calculating…' : 'Submit & view variance'}
+                </button>
+              )}
+            </footer>
+          </section>
+        </div>
+      )}
+      {wasteItem && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-3 flex items-start justify-between">
+              <div>
+                <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-coral">Wastage &amp; Spoilage Log</p>
+                <h2 className="m-0 mt-1 font-display text-xl font-extrabold">{wasteItem.name}</h2>
+              </div>
+              <button type="button" onClick={() => setWasteItem(null)} aria-label="Close"><X size={18} /></button>
+            </header>
+            <div className="space-y-3 text-xs">
+              <label className="block font-bold">
+                Quantity wasted ({wasteItem.unit})
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  value={wasteQty}
+                  onChange={(e) => setWasteQty(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                />
+              </label>
+              <label className="block font-bold">
+                Reason
+                <select
+                  value={wasteReason}
+                  onChange={(e) => setWasteReason(e.target.value as typeof wasteReason)}
+                  className="mt-1 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-normal"
+                >
+                  {['Expired', 'Spilled / Burnt', 'Prep Trim', 'Staff Meal', 'Spoiled'].map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block font-bold">
+                Notes (optional)
+                <input
+                  value={wasteNotes}
+                  onChange={(e) => setWasteNotes(e.target.value)}
+                  placeholder="e.g. Walk-in shelf 2"
+                  className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal"
+                />
+              </label>
+            </div>
+            <footer className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setWasteItem(null)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">Cancel</button>
+              <button
+                type="button"
+                disabled={wasteBusy}
+                onClick={async () => {
+                  setWasteBusy(true);
+                  try {
+                    const res = await apiFetch<{ lossValue: number }>(`/inventory/${wasteItem._id}/waste`, {
+                      method: 'POST',
+                      token: token(),
+                      body: { quantity: Number(wasteQty) || 1, reason: wasteReason, notes: wasteNotes },
+                    });
+                    setNotice(`Logged ${wasteReason} on ${wasteItem.name} (loss ₹${res.lossValue})`);
+                    setWasteItem(null);
+                    void load();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Could not log wastage.');
+                  } finally {
+                    setWasteBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-coral px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {wasteBusy ? 'Saving…' : 'Record waste'}
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
+      {showPurchaseModal && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-3 flex items-start justify-between border-b border-ink/10 pb-3">
+              <div>
+                <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">Par-Level Auto Shopping List</p>
+                <h2 className="m-0 mt-1 font-display text-xl font-extrabold">Today&apos;s Purchase Order by Supplier</h2>
+              </div>
+              <button type="button" onClick={() => setShowPurchaseModal(false)} aria-label="Close"><X size={18} /></button>
+            </header>
+            <div className="flex-1 space-y-3 overflow-y-auto">
+              {(() => {
+                const needOrder = ingredients.filter((i) => {
+                  const target = (i.parLevel || 0) > 0 ? i.parLevel! : i.lowStockThreshold * 2;
+                  return i.lowStock || i.stock < target;
+                });
+                if (!needOrder.length) return <p className="py-6 text-center text-xs text-ink/50">All ingredients are above par level!</p>;
+                const bySup = new Map<string, { phone: string; rows: Array<{ name: string; orderQty: number; unit: string; estCost: number }> }>();
+                for (const item of needOrder) {
+                  const target = (item.parLevel || 0) > 0 ? item.parLevel! : item.lowStockThreshold * 2;
+                  const orderQty = Math.max(1, Math.ceil(target - item.stock));
+                  const sup = item.supplier || 'Unassigned Supplier';
+                  const cur = bySup.get(sup) || { phone: item.supplierPhone || '', rows: [] };
+                  if (!cur.phone && item.supplierPhone) cur.phone = item.supplierPhone;
+                  cur.rows.push({ name: item.name, orderQty, unit: item.unit, estCost: Math.round(orderQty * item.costPerUnit) });
+                  bySup.set(sup, cur);
+                }
+                return [...bySup.entries()].map(([sup, data]) => {
+                  const totalEst = data.rows.reduce((s, r) => s + r.estCost, 0);
+                  const msg = `Purchase Order for ${sup}:\n` + data.rows.map((r) => `• ${r.name}: ${r.orderQty} ${r.unit}`).join('\n');
+                  return (
+                    <div key={sup} className="rounded-xl border border-ink/10 bg-paper p-3 text-xs">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <b>{sup} · Est. ₹{totalEst.toLocaleString('en-IN')}</b>
+                        {data.phone && (
+                          <a
+                            href={`https://wa.me/${data.phone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(msg)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-moss px-2.5 py-1 text-[10px] font-bold text-white no-underline"
+                          >
+                            <MessageCircle size={11} /> Send WhatsApp PO
+                          </a>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        {data.rows.map((r) => (
+                          <div key={r.name} className="flex justify-between">
+                            <span>{r.name}</span>
+                            <b>+{r.orderQty} {r.unit} (₹{r.estCost})</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </section>
+        </div>
+      )}
+      {showBatchPrepModal && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <header className="mb-3 flex items-start justify-between">
+              <div>
+                <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">Sub-Recipe Production</p>
+                <h2 className="m-0 mt-1 font-display text-xl font-extrabold">Batch Prep</h2>
+              </div>
+              <button type="button" onClick={() => setShowBatchPrepModal(false)} aria-label="Close"><X size={18} /></button>
+            </header>
+            <div className="space-y-3 text-xs">
+              <label className="block font-bold">
+                Produced prep / base item
+                <select value={prepTargetId} onChange={(e) => setPrepTargetId(e.target.value)} className="mt-1 w-full rounded-lg border border-ink/15 bg-white px-3 py-2 text-xs font-normal">
+                  {ingredients.map((i) => <option key={i._id} value={i._id}>{i.name} ({i.unit})</option>)}
+                </select>
+              </label>
+              <label className="block font-bold">
+                Produced quantity
+                <input type="number" min={1} value={prepProducedQty} onChange={(e) => setPrepProducedQty(e.target.value)} className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-xs font-normal" />
+              </label>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between font-bold">
+                  <span>Raw ingredients consumed</span>
+                  <button
+                    type="button"
+                    onClick={() => ingredients[0] && setPrepComponents((c) => [...c, { ingredientId: ingredients[0]._id, quantity: '250' }])}
+                    className="rounded border border-ink/15 px-2 py-0.5 text-[10px]"
+                  >
+                    + Add raw item
+                  </button>
+                </div>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                  {prepComponents.map((comp, idx) => (
+                    <div key={idx} className="flex gap-2">
+                      <select
+                        value={comp.ingredientId}
+                        onChange={(e) => setPrepComponents((cur) => cur.map((r, i) => (i === idx ? { ...r, ingredientId: e.target.value } : r)))}
+                        className="flex-1 rounded border border-ink/15 bg-white px-2 py-1.5 text-xs"
+                      >
+                        {ingredients.map((i) => <option key={i._id} value={i._id}>{i.name} ({i.unit})</option>)}
+                      </select>
+                      <input
+                        type="number"
+                        min={0.01}
+                        step="any"
+                        value={comp.quantity}
+                        onChange={(e) => setPrepComponents((cur) => cur.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)))}
+                        className="w-24 rounded border border-ink/15 px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <footer className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setShowBatchPrepModal(false)} className="rounded-lg border border-ink/15 px-4 py-2 text-xs font-bold">Cancel</button>
+              <button
+                type="button"
+                disabled={prepBusy}
+                onClick={async () => {
+                  if (!prepTargetId || !prepComponents.length) return setError('Select a target and at least one raw component.');
+                  setPrepBusy(true);
+                  try {
+                    await apiFetch('/inventory/batch-prep', {
+                      method: 'POST',
+                      token: token(),
+                      body: {
+                        targetIngredientId: prepTargetId,
+                        producedQuantity: Number(prepProducedQty) || 1,
+                        components: prepComponents.map((c) => ({ ingredientId: c.ingredientId, quantity: Number(c.quantity) || 0 })).filter((c) => c.quantity > 0),
+                      },
+                    });
+                    setShowBatchPrepModal(false);
+                    setNotice('Batch prep stock updated!');
+                    void load();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Batch prep failed.');
+                  } finally {
+                    setPrepBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {prepBusy ? 'Updating…' : 'Complete batch prep'}
+              </button>
             </footer>
           </section>
         </div>

@@ -10,6 +10,9 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { storePushSubscription } from '../lib/push.js';
+import { getOrderingPaused, getRestaurantExtra, setOrderingPaused, setRestaurantExtra } from '../lib/restaurant-status.js';
+import { ACCESS_COOKIE, createRefreshTokenRecord, REFRESH_COOKIE, setAuthCookies } from '../lib/cookies.js';
+import { signToken } from '../middleware/auth.js';
 import { getHiddenReviewIds, setReviewApproval } from '../lib/reviews.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { stripImageMetadata } from '../lib/strip-image-metadata.js';
@@ -853,10 +856,13 @@ router.patch('/hotel/reviews/:id', requireHotelManagement, asyncRoute(async (req
 }));
 
 router.get('/hotel/settings', requireHotelManagement, asyncRoute(async (req, res) => {
-  const restaurant = await prisma.restaurant.findUnique({
-    where: { id: req.auth!.restaurantId },
-    select: { settings: true },
-  });
+  const [restaurant, extra] = await Promise.all([
+    prisma.restaurant.findUnique({
+      where: { id: req.auth!.restaurantId },
+      select: { settings: true },
+    }),
+    getRestaurantExtra(req.auth!.restaurantId),
+  ]);
   if (!restaurant) return res.status(404).json({ error: 'Hotel not found.' });
   return res.json({
     settings: {
@@ -864,6 +870,11 @@ router.get('/hotel/settings', requireHotelManagement, asyncRoute(async (req, res
       wifiPassword: restaurant.settings.wifiPassword || '',
       taxRate: restaurant.settings.taxRate,
       serviceCharge: restaurant.settings.serviceCharge,
+      orderingPaused: extra.orderingPaused,
+      gstin: extra.gstin,
+      fssaiNumber: extra.fssaiNumber,
+      address: extra.address,
+      promos: extra.promos,
     },
   });
 }));
@@ -890,13 +901,282 @@ router.patch('/hotel/settings', requireHotelManagement, asyncRoute(async (req, r
     where: { id: restaurant.id },
     data: { settings: nextSettings },
   });
+
+  const extraPatch: Record<string, unknown> = {};
+  if (body.gstin !== undefined) extraPatch.gstin = String(body.gstin).trim().slice(0, 24);
+  if (body.fssaiNumber !== undefined) extraPatch.fssaiNumber = String(body.fssaiNumber).trim().slice(0, 24);
+  if (body.address !== undefined) extraPatch.address = String(body.address).trim().slice(0, 200);
+  if (Array.isArray(body.promos)) {
+    extraPatch.promos = (body.promos as Array<Record<string, unknown>>)
+      .map((p) => ({
+        code: String(p.code || '').trim().toUpperCase().slice(0, 20),
+        discountPct: Math.max(1, Math.min(80, Number(p.discountPct) || 10)),
+        minOrder: Math.max(0, Number(p.minOrder) || 0),
+        label: String(p.label || '').trim().slice(0, 60),
+      }))
+      .filter((p) => p.code);
+  }
+
+  let extra = Object.keys(extraPatch).length > 0
+    ? await setRestaurantExtra(restaurant.id, extraPatch)
+    : await getRestaurantExtra(restaurant.id);
+
+  let orderingPaused = extra.orderingPaused;
+  if (typeof body.orderingPaused === 'boolean') {
+    orderingPaused = await setOrderingPaused(restaurant.id, body.orderingPaused);
+    await recordAudit({
+      restaurantId: restaurant.id,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: orderingPaused ? 'service.ordering_paused' : 'service.ordering_resumed',
+      targetType: 'Restaurant',
+      targetId: restaurant.id,
+      details: orderingPaused ? 'Paused guest QR ordering for rush control' : 'Resumed guest QR ordering',
+    });
+    const io = req.app.get('io') as SocketServer;
+    io.to(restaurantRoom(restaurant.id)).emit('restaurant:status', { orderingPaused });
+    io.to(publicSiteRoom(restaurant.id)).emit('restaurant:status', { orderingPaused });
+  }
+
   return res.json({
     settings: {
       wifiSsid: nextSettings.wifiSsid,
       wifiPassword: nextSettings.wifiPassword,
       taxRate: nextSettings.taxRate,
       serviceCharge: nextSettings.serviceCharge,
+      orderingPaused,
+      gstin: extra.gstin,
+      fssaiNumber: extra.fssaiNumber,
+      address: extra.address,
+      promos: extra.promos,
     },
+  });
+}));
+
+router.get('/hotel/shift-summary', requireHotelManagement, asyncRoute(async (req, res) => {
+  const restaurantId = req.auth!.restaurantId;
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const [ordersToday, auditsToday, openCallTables, pendingCashOrders] = await Promise.all([
+    prisma.order.findMany({
+      where: { restaurantId, createdAt: { gte: startOfToday }, status: { not: 'cancelled' } },
+      select: { id: true, station: true, status: true, createdAt: true, servedAt: true, total: true },
+    }),
+    prisma.auditLog.findMany({
+      where: { restaurantId, createdAt: { gte: startOfToday } },
+      orderBy: { createdAt: 'desc' },
+      select: { actorName: true, actorRole: true, action: true, details: true },
+    }),
+    prisma.table.count({
+      where: { restaurantId, callAt: { not: null } },
+    }),
+    prisma.order.findMany({
+      where: { restaurantId, paymentStatus: 'cash-pending', status: { not: 'cancelled' } },
+      include: { table: { select: { label: true } } },
+    }),
+  ]);
+
+  const waiterMap = new Map<string, { waiterName: string; role: string; billsSettled: number; cashCollected: number }>();
+  let resolvedCallsToday = 0;
+
+  for (const log of auditsToday) {
+    if (log.action === 'table.call_resolved' || log.action === 'table.help_resolved') {
+      resolvedCallsToday += 1;
+    }
+    if (
+      log.action === 'billing.cash' ||
+      log.action === 'billing.cash_confirmed' ||
+      log.action === 'billing.table_settled'
+    ) {
+      const amountMatch = /₹\s*([0-9]+(?:\.[0-9]+)?)/.exec(log.details);
+      const amount = amountMatch ? Number(amountMatch[1]) || 0 : 0;
+      const isCash = log.action !== 'billing.table_settled' || /\bvia cash\b/i.test(log.details);
+      const key = log.actorName || 'Staff';
+      const entry = waiterMap.get(key) || { waiterName: key, role: log.actorRole, billsSettled: 0, cashCollected: 0 };
+      entry.billsSettled += 1;
+      if (isCash) entry.cashCollected = Math.round((entry.cashCollected + amount) * 100) / 100;
+      waiterMap.set(key, entry);
+    }
+  }
+
+  const stationMap = new Map<string, { station: string; totalOrders: number; servedCount: number; totalPrepMinutes: number }>();
+  for (const ord of ordersToday) {
+    const st = ord.station || 'hot-line';
+    const cur = stationMap.get(st) || { station: st, totalOrders: 0, servedCount: 0, totalPrepMinutes: 0 };
+    cur.totalOrders += 1;
+    if (ord.servedAt) {
+      const mins = Math.max(1, (ord.servedAt.getTime() - ord.createdAt.getTime()) / 60000);
+      cur.servedCount += 1;
+      cur.totalPrepMinutes += mins;
+    }
+    stationMap.set(st, cur);
+  }
+
+  const stationPrep = [...stationMap.values()].map((s) => ({
+    station: s.station,
+    totalOrders: s.totalOrders,
+    servedCount: s.servedCount,
+    avgPrepMinutes: s.servedCount > 0 ? Math.round((s.totalPrepMinutes / s.servedCount) * 10) / 10 : null,
+  }));
+
+  const pendingCashHandovers = pendingCashOrders.map((o) => ({
+    orderId: o.id,
+    orderNumber: o.orderNumber,
+    tableLabel: o.table?.label || 'Table',
+    total: o.total,
+  }));
+
+  const rawPetty = (await prisma.$runCommandRaw({
+    find: 'PettyCashLog',
+    filter: { restaurantId, createdAt: { $gte: startOfToday } },
+    sort: { createdAt: -1 },
+  }).catch(() => ({ cursor: { firstBatch: [] } }))) as {
+    cursor?: { firstBatch?: Array<{ id?: string; amount: number; reason: string; receiptNote?: string; actorName: string; createdAt: string }> };
+  };
+  const pettyCashEntries = rawPetty.cursor?.firstBatch || [];
+  const pettyCashTotal = pettyCashEntries.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+
+  return res.json({
+    waiterCollections: [...waiterMap.values()].sort((a, b) => b.cashCollected - a.cashCollected),
+    stationPrep,
+    tableCalls: {
+      resolvedToday: resolvedCallsToday,
+      openNow: openCallTables,
+    },
+    pendingCashHandovers,
+    pendingCashTotal: pendingCashHandovers.reduce((sum, item) => sum + item.total, 0),
+    pettyCashEntries,
+    pettyCashTotal,
+  });
+}));
+
+router.post('/hotel/petty-cash', requireHotelManagement, asyncRoute(async (req, res) => {
+  const amount = Math.max(0.01, Number(req.body?.amount) || 0);
+  const reason = String(req.body?.reason || '').trim().slice(0, 120);
+  const receiptNote = String(req.body?.receiptNote || '').trim().slice(0, 120);
+  if (!reason || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Valid amount and reason are required.' });
+  }
+  const entry = {
+    id: randomUUID(),
+    restaurantId: req.auth!.restaurantId,
+    amount: Math.round(amount * 100) / 100,
+    reason,
+    receiptNote,
+    actorName: req.auth!.name,
+    createdAt: new Date(),
+  };
+  await prisma.$runCommandRaw({
+    insert: 'PettyCashLog',
+    documents: [entry],
+  });
+  await recordAudit({
+    restaurantId: req.auth!.restaurantId,
+    actorId: req.auth!.id,
+    actorName: req.auth!.name,
+    actorRole: req.auth!.role,
+    action: 'cash.petty_payout',
+    targetType: 'Restaurant',
+    targetId: req.auth!.restaurantId,
+    details: `Petty cash payout ₹${entry.amount} — ${reason}${receiptNote ? ` (${receiptNote})` : ''}`,
+  });
+  return res.status(201).json({ entry });
+}));
+
+router.get('/hotel/wastage-summary', requireHotelManagement, asyncRoute(async (req, res) => {
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const logs = await prisma.auditLog.findMany({
+    where: {
+      restaurantId: req.auth!.restaurantId,
+      createdAt: { gte: since },
+      action: { in: ['inventory.waste', 'order.cancelled'] },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+
+  const reasonMap = new Map<string, { reason: string; count: number; totalLoss: number }>();
+  for (const log of logs) {
+    let reason = 'Other';
+    if (log.action === 'order.cancelled') {
+      const m = /Reason:\s*([^)]+)/i.exec(log.details) || /\(([^)]+)\)$/.exec(log.details);
+      reason = m ? m[1].trim() : 'Kitchen Void';
+    } else {
+      const m = /:\s*([^(]+)\s*\(/.exec(log.details);
+      reason = m ? m[1].trim() : 'Spoilage';
+    }
+    const amtMatch = /(?:loss\s*₹|₹)\s*([0-9]+(?:\.[0-9]+)?)/i.exec(log.details);
+    const loss = amtMatch ? Number(amtMatch[1]) || 0 : 0;
+    const cur = reasonMap.get(reason) || { reason, count: 0, totalLoss: 0 };
+    cur.count += 1;
+    cur.totalLoss = Math.round((cur.totalLoss + loss) * 100) / 100;
+    reasonMap.set(reason, cur);
+  }
+
+  return res.json({
+    reasons: [...reasonMap.values()].sort((a, b) => b.totalLoss - a.totalLoss || b.count - a.count),
+    totalLoss: [...reasonMap.values()].reduce((s, r) => s + r.totalLoss, 0),
+  });
+}));
+
+router.get('/hotel/branches', requireHotelManagement, asyncRoute(async (req, res) => {
+  const currentStaff = await prisma.staff.findUnique({
+    where: { id: req.auth!.id },
+    select: { email: true },
+  });
+  if (!currentStaff) return res.json({ branches: [] });
+  const memberships = await prisma.staff.findMany({
+    where: { email: currentStaff.email, active: true },
+    include: { restaurant: { select: { id: true, name: true, slug: true, city: true, status: true } } },
+  });
+  return res.json({
+    branches: memberships
+      .filter((m) => m.restaurant && m.restaurant.status !== 'suspended')
+      .map((m) => ({
+        restaurantId: m.restaurant.id,
+        name: m.restaurant.name,
+        slug: m.restaurant.slug,
+        city: m.restaurant.city,
+        role: m.role,
+        current: m.restaurant.id === req.auth!.restaurantId,
+      })),
+  });
+}));
+
+router.post('/hotel/switch-branch', requireHotelManagement, asyncRoute(async (req, res) => {
+  const targetRestaurantId = String(req.body?.restaurantId || '').trim();
+  const currentStaff = await prisma.staff.findUnique({
+    where: { id: req.auth!.id },
+    select: { email: true },
+  });
+  if (!currentStaff || !targetRestaurantId) {
+    return res.status(400).json({ error: 'Valid branch ID is required.' });
+  }
+  const targetStaff = await prisma.staff.findFirst({
+    where: { email: currentStaff.email, restaurantId: targetRestaurantId, active: true },
+    include: { restaurant: { select: { id: true, name: true, slug: true, status: true } } },
+  });
+  if (!targetStaff || targetStaff.restaurant.status === 'suspended') {
+    return res.status(403).json({ error: 'You do not have active access to that branch.' });
+  }
+  const accessToken = signToken(targetStaff);
+  const refreshToken = await createRefreshTokenRecord({
+    userId: targetStaff.id,
+    scope: 'hotel',
+    restaurantId: targetStaff.restaurant.id,
+  });
+  setAuthCookies(res, {
+    accessCookie: ACCESS_COOKIE,
+    refreshCookie: REFRESH_COOKIE,
+    accessToken,
+    refreshToken,
+  });
+  return res.json({
+    ok: true,
+    token: accessToken,
+    restaurant: targetStaff.restaurant,
   });
 }));
 

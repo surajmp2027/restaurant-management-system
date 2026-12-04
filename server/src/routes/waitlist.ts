@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { isWithinTimeWindow } from '../lib/menu-pricing.js';
+import { dispatchGuestNotification, normalizeGuestPhone } from '../lib/notifications.js';
 import { sendPushToRestaurant } from '../lib/push.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
 import { validateBody } from '../lib/validate.js';
@@ -238,6 +239,158 @@ router.patch('/:id', validateBody(updateWaitlistSchema), asyncRoute(async (req, 
   const payload = { ...withMongoId(entry), ...extra };
   (req.app.get('io') as SocketServer).to(restaurantRoom(req.auth!.restaurantId)).emit('waitlist:updated', payload);
   return res.json({ entry: payload });
+}));
+
+router.get('/crm', asyncRoute(async (req, res) => {
+  const restaurantId = req.auth!.restaurantId;
+  const [entries, extraMap, rawProfiles] = await Promise.all([
+    prisma.waitlistEntry.findMany({
+      where: { restaurantId },
+      orderBy: { createdAt: 'desc' },
+    }),
+    getWaitlistExtraMap(restaurantId),
+    prisma.$runCommandRaw({
+      find: 'GuestCrmProfile',
+      filter: { restaurantId },
+    }).catch(() => ({ cursor: { firstBatch: [] } })),
+  ]);
+
+  const profileDocs =
+    ((rawProfiles as { cursor?: { firstBatch?: Array<{ phoneKey: string; favoriteDish?: string; birthday?: string; vip?: boolean; crmNotes?: string }> } })
+      .cursor?.firstBatch || []);
+  const profileMap = new Map(profileDocs.map((p) => [p.phoneKey, p]));
+
+  const guestMap = new Map<
+    string,
+    {
+      phoneKey: string;
+      guestName: string;
+      phone: string;
+      visitCount: number;
+      seatedCount: number;
+      lastVisitAt: Date;
+      favoriteDish: string;
+      birthday: string;
+      vip: boolean;
+      crmNotes: string;
+      lastTableLabel: string;
+    }
+  >();
+
+  for (const entry of entries) {
+    const key = normalizeGuestPhone(entry.phone);
+    if (!key) continue;
+    const ext = extraMap.get(entry.id);
+    const existing = guestMap.get(key);
+    const profile = profileMap.get(key);
+    if (!existing) {
+      guestMap.set(key, {
+        phoneKey: key,
+        guestName: entry.guestName,
+        phone: entry.phone,
+        visitCount: 1,
+        seatedCount: entry.status === 'seated' ? 1 : 0,
+        lastVisitAt: entry.createdAt,
+        favoriteDish: profile?.favoriteDish || '',
+        birthday: profile?.birthday || '',
+        vip: Boolean(profile?.vip),
+        crmNotes: profile?.crmNotes || entry.notes || '',
+        lastTableLabel: ext?.tableLabel || '',
+      });
+    } else {
+      existing.visitCount += 1;
+      if (entry.status === 'seated') existing.seatedCount += 1;
+      if (entry.createdAt > existing.lastVisitAt) {
+        existing.lastVisitAt = entry.createdAt;
+        existing.guestName = entry.guestName;
+      }
+    }
+  }
+
+  const guests = [...guestMap.values()].sort((a, b) => b.visitCount - a.visitCount || b.lastVisitAt.getTime() - a.lastVisitAt.getTime());
+  return res.json({ guests });
+}));
+
+const updateCrmSchema = z.object({
+  favoriteDish: z.string().trim().max(120).optional().default(''),
+  birthday: z.string().trim().max(32).optional().default(''),
+  vip: z.boolean().optional().default(false),
+  crmNotes: z.string().trim().max(300).optional().default(''),
+});
+
+router.patch('/crm/:phone', validateBody(updateCrmSchema), asyncRoute(async (req, res) => {
+  const phoneKey = normalizeGuestPhone(param(req.params.phone));
+  if (!phoneKey) return res.status(400).json({ error: 'Valid guest phone number is required.' });
+  const restaurantId = req.auth!.restaurantId;
+
+  await prisma.$runCommandRaw({
+    update: 'GuestCrmProfile',
+    updates: [
+      {
+        q: { restaurantId, phoneKey },
+        u: {
+          $set: {
+            restaurantId,
+            phoneKey,
+            favoriteDish: req.body.favoriteDish,
+            birthday: req.body.birthday,
+            vip: req.body.vip,
+            crmNotes: req.body.crmNotes,
+            updatedAt: new Date(),
+          },
+        },
+        upsert: true,
+      },
+    ],
+  });
+
+  return res.json({
+    profile: {
+      phoneKey,
+      favoriteDish: req.body.favoriteDish,
+      birthday: req.body.birthday,
+      vip: req.body.vip,
+      crmNotes: req.body.crmNotes,
+    },
+  });
+}));
+
+router.post('/:id/notify-guest', asyncRoute(async (req, res) => {
+  const id = param(req.params.id);
+  if (!isValidObjectId(id)) return res.status(404).json({ error: 'Waitlist entry not found.' });
+  const existing = await prisma.waitlistEntry.findFirst({
+    where: { id, restaurantId: req.auth!.restaurantId },
+  });
+  if (!existing) return res.status(404).json({ error: 'Waitlist entry not found.' });
+
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: req.auth!.restaurantId },
+    select: { name: true },
+  });
+  const extraMap = await getWaitlistExtraMap(req.auth!.restaurantId);
+  const extra = extraMap.get(existing.id);
+
+  const customMessage = String(req.body?.message || '').trim();
+  const defaultMessage = extra?.tableLabel
+    ? `Hi ${existing.guestName}, your table (${extra.tableLabel}) at ${restaurant?.name || 'our restaurant'} is ready for ${existing.partySize} guest(s)!`
+    : `Hi ${existing.guestName}, your table for ${existing.partySize} at ${restaurant?.name || 'our restaurant'} is ready now. Please check in with our host!`;
+
+  const result = await dispatchGuestNotification(
+    existing.phone,
+    customMessage || defaultMessage,
+    req.body?.channel === 'sms' ? 'sms' : 'whatsapp',
+  );
+
+  if (existing.status === 'waiting') {
+    const updated = await prisma.waitlistEntry.update({
+      where: { id: existing.id },
+      data: { status: 'notified', notifiedAt: new Date() },
+    });
+    const payload = { ...withMongoId(updated), ...(extra || { tableId: '', tableLabel: '', reservedFrom: '', reservedTo: '', isReservation: false }) };
+    (req.app.get('io') as SocketServer).to(restaurantRoom(req.auth!.restaurantId)).emit('waitlist:updated', payload);
+  }
+
+  return res.json(result);
 }));
 
 export default router;

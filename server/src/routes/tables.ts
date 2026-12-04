@@ -408,6 +408,66 @@ router.post(
 );
 
 router.post(
+  '/:id/transfer',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff'),
+  asyncRoute(async (req, res) => {
+    const id = param(req.params.id);
+    const targetTableId = String(req.body?.targetTableId || '').trim();
+    if (!isValidObjectId(id) || !isValidObjectId(targetTableId)) {
+      return res.status(400).json({ error: 'Select a valid destination table.' });
+    }
+    if (id === targetTableId) {
+      return res.status(400).json({ error: 'Choose a different destination table.' });
+    }
+    const [source, target] = await Promise.all([
+      prisma.table.findFirst({ where: { id, restaurantId: req.auth!.restaurantId } }),
+      prisma.table.findFirst({ where: { id: targetTableId, restaurantId: req.auth!.restaurantId } }),
+    ]);
+    if (!source || !target) return res.status(404).json({ error: 'Table not found.' });
+
+    const moved = await prisma.$transaction(async (tx) => {
+      const orderMove = await tx.order.updateMany({
+        where: { restaurantId: req.auth!.restaurantId, tableId: source.id, paymentStatus: { not: 'paid' } },
+        data: { tableId: target.id },
+      });
+      const updatedSource = await tx.table.update({
+        where: { id: source.id },
+        data: { status: 'available', sharedCart: [], callAt: null, mergedIntoTableId: null },
+      });
+      const updatedTarget = await tx.table.update({
+        where: { id: target.id },
+        data: {
+          status: 'seated',
+          sharedCart: [...(target.sharedCart || []), ...(source.sharedCart || [])],
+        },
+      });
+      return { count: orderMove.count, updatedSource, updatedTarget };
+    });
+
+    await recordAudit({
+      restaurantId: req.auth!.restaurantId,
+      actorId: req.auth!.id,
+      actorName: req.auth!.name,
+      actorRole: req.auth!.role,
+      action: 'table.transferred',
+      targetType: 'Table',
+      targetId: target.id,
+      details: `Transferred party from ${source.label} to ${target.label} (${moved.count} open order(s) moved)`,
+    });
+
+    const io = req.app.get('io') as SocketServer;
+    io.to(restaurantRoom(req.auth!.restaurantId)).emit('table:updated', withMongoId(moved.updatedSource));
+    io.to(restaurantRoom(req.auth!.restaurantId)).emit('table:updated', withMongoId(moved.updatedTarget));
+    return res.json({
+      ok: true,
+      movedOrders: moved.count,
+      source: withMongoId(moved.updatedSource),
+      target: withMongoId(moved.updatedTarget),
+    });
+  }),
+);
+
+router.post(
   '/:id/rotate-qr',
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager', 'staff'),
   asyncRoute(async (req, res) => {
