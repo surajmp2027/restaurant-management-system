@@ -192,6 +192,7 @@ function mapLiveTable(table: {
     seated: "Seated",
     "needs-help": "Needs help",
     ready: "Ready",
+    cleaning: "Cleaning",
   };
   return {
     id: tableNumber,

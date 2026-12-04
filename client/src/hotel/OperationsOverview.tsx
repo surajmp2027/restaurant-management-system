@@ -5,7 +5,7 @@ import { formatElapsedMinutes } from '../format';
 import { useLanguage } from '../i18n';
 
 type Order = { id: string; table: string; items: string; amount: number; status: string; station?: string; minutes: number };
-type Table = { id: number; apiId?: string; label?: string; seats: number; state: 'Available' | 'Seated' | 'Needs help' | 'Ready' };
+type Table = { id: number; apiId?: string; label?: string; seats: number; state: 'Available' | 'Seated' | 'Needs help' | 'Ready' | 'Cleaning' };
 type View = 'Overview' | 'Floor' | 'Kitchen' | 'Orders' | 'Menu' | 'Inventory' | 'Billing' | 'Team' | 'Reports';
 
 export default function OperationsOverview({ orders, tables, setView }: { orders: Order[]; tables: Table[]; setView: (view: View) => void }) {

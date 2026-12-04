@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { computeOrderMargin, roundMoney } from '../lib/ledger.js';
-import { isValidObjectId, param, serializeOrder } from '../lib/serializers.js';
+import { isValidObjectId, param, serializeOrder, withMongoId } from '../lib/serializers.js';
 import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
 import { restaurantRoom, tableRoom } from '../realtime/socket.js';
@@ -296,18 +296,16 @@ router.post(
     });
 
     const io = req.app.get('io') as SocketServer;
-    if (req.body?.rotateQr) {
-      const nextCode = randomBytes(18).toString('base64url');
-      await prisma.table.update({
-        where: { id: table.id },
-        data: { publicCode: nextCode, status: 'available', sharedCart: [] },
-      });
-    } else {
-      await prisma.table.update({
-        where: { id: table.id },
-        data: { status: 'available', sharedCart: [] },
-      });
-    }
+    const updatedTable = req.body?.rotateQr
+      ? await prisma.table.update({
+          where: { id: table.id },
+          data: { publicCode: randomBytes(18).toString('base64url'), status: 'cleaning', sharedCart: [] },
+        })
+      : await prisma.table.update({
+          where: { id: table.id },
+          data: { status: 'cleaning', sharedCart: [] },
+        });
+    io.to(restaurantRoom(req.auth!.restaurantId)).emit('table:updated', withMongoId(updatedTable));
     io.to(restaurantRoom(req.auth!.restaurantId)).emit('billing:table-settled', {
       tableId: table.id,
       method,

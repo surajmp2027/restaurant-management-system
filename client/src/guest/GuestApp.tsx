@@ -43,6 +43,7 @@ type MenuItem = {
   portion: string;
   station: string;
   imageUrl?: string;
+  translations?: { hi?: { name?: string; description?: string }; kn?: { name?: string; description?: string } };
 };
 type SharedCartItem = {
   guestId: string;
@@ -79,6 +80,7 @@ type GuestOrder = {
   tip?: number;
   total: number;
   createdAt?: string;
+  items?: { itemId: string; name: string; quantity: number }[];
 };
 type GameSession = {
   id: string;
@@ -145,6 +147,7 @@ export default function GuestApp() {
   const [detailDish, setDetailDish] = useState<MenuItem | null>(null);
   const [graceNoteOrderId, setGraceNoteOrderId] = useState<string | null>(null);
   const [graceNoteText, setGraceNoteText] = useState("");
+  const [liveOccupancy, setLiveOccupancy] = useState<{ availableTables: number; totalTables: number; estimatedWaitMinutes: number } | null>(null);
 
   const notify = (text: string) => {
     setNotice(text);
@@ -157,13 +160,15 @@ export default function GuestApp() {
       menu: MenuItem[];
       sharedCart?: SharedCartItem[];
       recommendations?: MenuItem[];
+      liveOccupancy?: { availableTables: number; totalTables: number; estimatedWaitMinutes: number };
     }>(`/public/tables/${encodeURIComponent(tableCode)}`)
-      .then(({ restaurant: venue, table: scannedTable, menu: items, sharedCart: sCart, recommendations: recs }) => {
+      .then(({ restaurant: venue, table: scannedTable, menu: items, sharedCart: sCart, recommendations: recs, liveOccupancy: occ }) => {
         setRestaurant(venue);
         setTable(scannedTable);
         setMenu(items);
         setSharedCart(sCart || []);
         setRecommendations(recs || []);
+        if (occ) setLiveOccupancy(occ);
         setLoadError("");
       })
       .catch((requestError) =>
@@ -261,6 +266,11 @@ export default function GuestApp() {
   );
   const cartKey = (itemId: string, opts: { name: string; priceDelta: number }[]) =>
     `${itemId}::${[...opts].map((o) => o.name).sort().join("|")}`;
+  const dishName = (item: MenuItem) =>
+    language === "hi" || language === "kn" ? item.translations?.[language]?.name || item.name : item.name;
+  const dishDesc = (item: MenuItem) =>
+    language === "hi" || language === "kn" ? item.translations?.[language]?.description || item.description : item.description;
+
   const itemCartQty = (itemId: string) =>
     cartLines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.quantity, 0);
   const addCartLine = (item: MenuItem, opts: { name: string; priceDelta: number }[], delta = 1) => {
@@ -605,6 +615,14 @@ export default function GuestApp() {
           {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
         </div>
       )}
+      {liveOccupancy && (
+        <div className="flex items-center justify-center gap-2 border-b border-ink/5 bg-leaf/50 px-4 py-1.5 text-[11px] font-bold text-moss">
+          <span className="h-2 w-2 rounded-full bg-moss" />
+          {liveOccupancy.availableTables > 0
+            ? `Live floor: ${liveOccupancy.availableTables} of ${liveOccupancy.totalTables} tables open · No wait`
+            : `Live floor: Full · ~${liveOccupancy.estimatedWaitMinutes} min avg wait`}
+        </div>
+      )}
         <main className="mx-auto max-w-xl">
           <button
             className="mb-6 text-xs font-bold text-moss"
@@ -861,6 +879,14 @@ export default function GuestApp() {
           {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
         </div>
       )}
+      {liveOccupancy && (
+        <div className="flex items-center justify-center gap-2 border-b border-ink/5 bg-leaf/50 px-4 py-1.5 text-[11px] font-bold text-moss">
+          <span className="h-2 w-2 rounded-full bg-moss" />
+          {liveOccupancy.availableTables > 0
+            ? `Live floor: ${liveOccupancy.availableTables} of ${liveOccupancy.totalTables} tables open · No wait`
+            : `Live floor: Full · ~${liveOccupancy.estimatedWaitMinutes} min avg wait`}
+        </div>
+      )}
       <section className="relative overflow-hidden bg-ink px-5 py-10 text-white sm:px-8">
         <div className="absolute -right-5 -top-16 h-64 w-64 rounded-full border-[40px] border-citrus/10" />
         <div className="relative mx-auto max-w-3xl">
@@ -979,6 +1005,27 @@ export default function GuestApp() {
                             </div>
                           ))}
                         </div>
+                        {ord.items && ord.items.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {ord.items.slice(0, 3).map((oi) => {
+                              const matched = menu.find((m) => m._id === oi.itemId);
+                              if (!matched || unavailableIds.includes(matched._id)) return null;
+                              return (
+                                <button
+                                  key={`${ord.id}-${oi.itemId}`}
+                                  type="button"
+                                  onClick={() => {
+                                    addCartLine(matched, [], 1);
+                                    notify(`Added +1 ${dishName(matched)} to cart`);
+                                  }}
+                                  className="rounded-full border border-moss/30 bg-white px-2 py-0.5 text-[9px] font-bold text-moss hover:bg-leaf/40"
+                                >
+                                  +1 Repeat {dishName(matched)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                         {ord.status.toLowerCase() === "received" && (!ord.createdAt || nowMs - new Date(ord.createdAt).getTime() <= 5 * 60 * 1000) && (
                           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-ink/5 pt-2">
                             {graceNoteOrderId === ord.id ? (
@@ -1191,7 +1238,7 @@ export default function GuestApp() {
                   <div className="min-w-0 flex-1 py-1">
                     <div className="flex justify-between gap-2">
                       <h3 className="m-0 text-xs font-bold">
-                        {item.name}
+                        {dishName(item)}
                         {unavailableIds.includes(item._id) && <span className="ml-1.5 rounded bg-orange-100 px-1.5 py-0.5 text-[9px] text-coral">Sold out</span>}
                         {item.isCombo && <span className="ml-1.5 rounded bg-citrus/40 px-1.5 py-0.5 text-[9px]">Combo</span>}
                         {item.isHappyHour && <span className="ml-1.5 rounded bg-orange-100 px-1.5 py-0.5 text-[9px] text-coral">Happy Hour</span>}
@@ -1202,7 +1249,7 @@ export default function GuestApp() {
                       </b>
                     </div>
                     <p className="mb-2 mt-1 text-[10px] leading-4 text-ink/55">
-                      {item.description}
+                      {dishDesc(item)}
                     </p>
                     <div className="flex flex-wrap gap-1 text-[8px] font-semibold text-moss">
                       {item.dietary.map((tag) => (
@@ -1450,8 +1497,14 @@ export default function GuestApp() {
         </button>
       )}
       {detailDish && (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-ink/55 p-4">
-          <section className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div
+          onClick={() => setDetailDish(null)}
+          className="fixed inset-0 z-[999] grid place-items-center bg-black/65 p-4 backdrop-blur-sm"
+        >
+          <section
+            onClick={(e) => e.stopPropagation()}
+            className="morph-detail-enter relative w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
             <button onClick={() => setDetailDish(null)} aria-label="Close" className="absolute right-3 top-3 z-10 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-ink shadow">
               <X size={16} />
             </button>
@@ -1464,10 +1517,10 @@ export default function GuestApp() {
             </div>
             <div className="p-5">
               <div className="flex items-start justify-between gap-2">
-                <h2 className="m-0 font-display text-xl font-extrabold">{detailDish.name}</h2>
+                <h2 className="m-0 font-display text-xl font-extrabold">{dishName(detailDish)}</h2>
                 <b className="text-sm text-moss">{formatMoney(itemPrice(detailDish))}</b>
               </div>
-              <p className="mt-1.5 text-xs leading-5 text-ink/65">{detailDish.description || "Freshly prepared to order by our kitchen."}</p>
+              <p className="mt-1.5 text-xs leading-5 text-ink/65">{dishDesc(detailDish) || "Freshly prepared to order by our kitchen."}</p>
               <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-bold">
                 <span className="rounded-full bg-paper px-2.5 py-1">Prep ~{detailDish.prepMinutes || 12} min</span>
                 <span className="rounded-full bg-paper px-2.5 py-1">{detailDish.spiceLevel} spice</span>

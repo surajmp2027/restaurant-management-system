@@ -8,8 +8,43 @@
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(24, 51, 47, 0.25) transparent; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, input, select { font: inherit; }
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23285d50' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 13px 13px;
+  padding-right: 2rem !important;
+  cursor: pointer;
+}
+select:focus {
+  outline: none;
+  border-color: #285d50 !important;
+  box-shadow: 0 0 0 2px rgba(40, 93, 80, 0.2);
+}
+select option {
+  background-color: #ffffff;
+  color: #18332f;
+}
+html.dark select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239ae6b4' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+html.dark select option {
+  background-color: #14221f;
+  color: #e6efe9;
+}
 button { cursor: pointer; }
 ::selection { color: #18332f; background: #d8ed75; }
+
+html:not(.dark) .border-ink\/10 {
+  border-color: rgba(24, 51, 47, 0.14) !important;
+}
+html:not(.dark) article.bg-white,
+html:not(.dark) blockquote.bg-white,
+html:not(.dark) div.rounded-xl.border.bg-white {
+  box-shadow: 0 2px 10px rgba(24, 51, 47, 0.045);
+}
 
 *::-webkit-scrollbar { width: 6px; height: 6px; }
 *::-webkit-scrollbar-track { background: transparent; }
@@ -71,9 +106,25 @@ html {
   animation-play-state: paused;
 }
 
+@keyframes cardMorphIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.morph-detail-enter {
+  animation: cardMorphIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-slow,
-  .animate-marquee {
+  .animate-marquee,
+  .morph-detail-enter {
     animation: none;
   }
 }
@@ -90,6 +141,9 @@ html.dark .floor-grid-2d {
 html.dark .text-amber-700 { color: #fbbf24 !important; }
 html.dark .text-coral { color: #ff8a6b !important; }
 html.dark .text-ink { color: #e6efe9 !important; }
+html.dark .text-ink\/90,
+html.dark .text-ink\/85,
+html.dark .text-ink\/80 { color: rgba(230, 239, 233, 0.9) !important; }
 html.dark .text-ink\/75,
 html.dark .text-ink\/70,
 html.dark .text-ink\/65,
@@ -97,7 +151,18 @@ html.dark .text-ink\/60,
 html.dark .text-ink\/55,
 html.dark .text-ink\/50,
 html.dark .text-ink\/45,
-html.dark .text-ink\/40 { color: rgba(230, 239, 233, 0.7) !important; }
+html.dark .text-ink\/40 { color: rgba(230, 239, 233, 0.78) !important; }
+html.dark .text-slate-600,
+html.dark .text-slate-700,
+html.dark .text-slate-800,
+html.dark .text-slate-900,
+html.dark .text-gray-600,
+html.dark .text-gray-700 { color: #e6efe9 !important; }
+html.dark .bg-white\/90,
+html.dark .bg-white\/85,
+html.dark .bg-white\/80 { background-color: rgba(20, 34, 31, 0.92) !important; }
+html.dark .bg-paper\/50,
+html.dark .bg-paper\/60 { background-color: rgba(13, 23, 21, 0.72) !important; }
 html.dark .border-ink\/5,
 html.dark .border-ink\/10,
 html.dark .border-ink\/15,
@@ -127,12 +192,17 @@ html.dark .hover\:bg-\[\#f3f6f2\]\/70:hover { background-color: #1c312c !importa
 html.dark .bg-\[\#e6efe9\] { background-color: #1c352f !important; color: #9ae6b4 !important; }
 html.dark .bg-\[\#dcefe5\] { background-color: #1c352f !important; color: #9ae6b4 !important; }
 html.dark .text-\[\#18332f\] { color: #e6efe9 !important; }
+html.dark .text-\[\#18332f\]\/90,
+html.dark .text-\[\#18332f\]\/85,
+html.dark .text-\[\#18332f\]\/80,
+html.dark .text-\[\#18332f\]\/75,
+html.dark .text-\[\#18332f\]\/70,
 html.dark .text-\[\#18332f\]\/65,
 html.dark .text-\[\#18332f\]\/60,
 html.dark .text-\[\#18332f\]\/55,
 html.dark .text-\[\#18332f\]\/50,
 html.dark .text-\[\#18332f\]\/45,
-html.dark .text-\[\#18332f\]\/40 { color: rgba(230, 239, 233, 0.72) !important; }
+html.dark .text-\[\#18332f\]\/40 { color: rgba(230, 239, 233, 0.8) !important; }
 html.dark .text-\[\#285d50\] { color: #9ae6b4 !important; }
 html.dark .text-\[\#b34f36\] { color: #ff8a6b !important; }
 html.dark .border-\[\#18332f\]\/10,

@@ -10,7 +10,7 @@ export type FloorTable = {
   label: string;
   seats: number;
   floor: string;
-  state: "Available" | "Seated" | "Needs help" | "Ready";
+  state: "Available" | "Seated" | "Needs help" | "Ready" | "Cleaning";
   positionX: number;
   positionY: number;
   tablePin?: string;
@@ -308,8 +308,8 @@ export default function FloorManagement({
             <button
               onClick={() => setShowAllTables((v) => !v)}
               className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold ${!showAllTables
-                  ? "border-moss bg-leaf text-moss"
-                  : "border-ink/15 bg-white hover:bg-paper"
+                ? "border-moss bg-leaf text-moss"
+                : "border-ink/15 bg-white hover:bg-paper"
                 }`}
             >
               {showAllTables ? "Show my tables" : "My tables · Show all"}
@@ -390,6 +390,7 @@ export default function FloorManagement({
                   [
                     "Seated",
                     "Available",
+                    "Cleaning",
                     "Needs help",
                     "Ready",
                   ] as FloorTable["state"][]
@@ -695,10 +696,37 @@ export default function FloorManagement({
                       >
                         <option>Available</option>
                         <option>Seated</option>
+                        <option>Cleaning</option>
                         <option>Needs help</option>
                         <option>Ready</option>
                       </select>
                     </label>
+                    {selected.state === "Cleaning" && selected.apiId && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/tables/${selected.apiId}`, {
+                              method: "PATCH",
+                              token: token(),
+                              body: { status: "available" },
+                            });
+                            onTablesChange((cur) =>
+                              cur.map((tItem) =>
+                                tItem.apiId === selected.apiId ? { ...tItem, state: "Available" } : tItem,
+                              ),
+                            );
+                            setDraft((d) => ({ ...d, state: "Available" }));
+                            notify(`${selected.label} marked cleared & available`);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Could not mark cleared.");
+                          }
+                        }}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-600 py-2.5 text-xs font-bold text-white hover:bg-amber-700"
+                      >
+                        <Check size={14} /> Table Cleared → Available
+                      </button>
+                    )}
                     <button
                       disabled={saving}
                       onClick={() => void saveTable()}
@@ -1238,6 +1266,7 @@ function mapTable(table: Record<string, unknown>): FloorTable {
     seated: "Seated",
     "needs-help": "Needs help",
     ready: "Ready",
+    cleaning: "Cleaning",
   };
   return {
     id: Number(String(table.label).match(/\d+/)?.[0] || 0),
@@ -1257,18 +1286,22 @@ function toApiStatus(state: FloorTable["state"]) {
 function dot(state: FloorTable["state"]) {
   return state === "Seated"
     ? "bg-moss"
-    : state === "Needs help"
-      ? "bg-coral"
-      : state === "Ready"
-        ? "bg-citrus"
-        : "bg-ink/20";
+    : state === "Cleaning"
+      ? "bg-amber-500"
+      : state === "Needs help"
+        ? "bg-coral"
+        : state === "Ready"
+          ? "bg-citrus"
+          : "bg-ink/20";
 }
 function color(state: FloorTable["state"]) {
   return state === "Seated"
     ? "border-moss/20 bg-leaf/80 text-moss"
-    : state === "Needs help"
-      ? "border-coral/30 bg-orange-50 text-coral"
-      : state === "Ready"
-        ? "border-citrus bg-lime-50 text-ink"
-        : "border-ink/10 bg-white text-ink/55";
+    : state === "Cleaning"
+      ? "border-amber-300 bg-amber-50 text-amber-800"
+      : state === "Needs help"
+        ? "border-coral/30 bg-orange-50 text-coral"
+        : state === "Ready"
+          ? "border-citrus bg-lime-50 text-ink"
+          : "border-ink/10 bg-white text-ink/55";
 }

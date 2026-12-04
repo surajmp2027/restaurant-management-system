@@ -11,6 +11,8 @@ import { asyncRoute } from '../lib/async-route.js';
 import { recordAudit } from '../lib/audit.js';
 import { storePushSubscription } from '../lib/push.js';
 import { getOrderingPaused, getRestaurantExtra, setOrderingPaused, setRestaurantExtra } from '../lib/restaurant-status.js';
+import { computeOrderMargin, roundMoney } from '../lib/ledger.js';
+import { buildWhatsAppLink } from '../lib/notifications.js';
 import { ACCESS_COOKIE, createRefreshTokenRecord, REFRESH_COOKIE, setAuthCookies } from '../lib/cookies.js';
 import { signToken } from '../middleware/auth.js';
 import { getHiddenReviewIds, setReviewApproval } from '../lib/reviews.js';
@@ -654,40 +656,40 @@ router.patch('/hotel/website', requireHotelManagement, asyncRoute(async (req, re
 
   const nextCustomSections: CustomWebsiteSection[] = Array.isArray(body.customSections)
     ? body.customSections
-        .slice(0, 8)
-        .map((raw): CustomWebsiteSection | null => {
-          if (!raw || typeof raw !== 'object') return null;
-          const s = raw as Record<string, unknown>;
-          const id = String(s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || randomUUID().slice(0, 8);
-          const layout: CustomSectionLayout =
-            s.layout === 'split' || s.layout === 'cards' ? s.layout : 'banner';
-          return {
-            id,
-            enabled: s.enabled !== false,
-            layout,
-            eyebrow: String(s.eyebrow || '').trim().slice(0, 60),
-            title: String(s.title || '').trim().slice(0, 120),
-            body: String(s.body || '').trim().slice(0, 1200),
-            ctaLabel: String(s.ctaLabel || '').trim().slice(0, 40),
-            ctaUrl: sanitizeHttpUrl(s.ctaUrl),
-            items: Array.isArray(s.items)
-              ? s.items.map((item) => String(item).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
-              : [],
-          };
-        })
-        .filter((s): s is CustomWebsiteSection => Boolean(s))
+      .slice(0, 8)
+      .map((raw): CustomWebsiteSection | null => {
+        if (!raw || typeof raw !== 'object') return null;
+        const s = raw as Record<string, unknown>;
+        const id = String(s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || randomUUID().slice(0, 8);
+        const layout: CustomSectionLayout =
+          s.layout === 'split' || s.layout === 'cards' ? s.layout : 'banner';
+        return {
+          id,
+          enabled: s.enabled !== false,
+          layout,
+          eyebrow: String(s.eyebrow || '').trim().slice(0, 60),
+          title: String(s.title || '').trim().slice(0, 120),
+          body: String(s.body || '').trim().slice(0, 1200),
+          ctaLabel: String(s.ctaLabel || '').trim().slice(0, 40),
+          ctaUrl: sanitizeHttpUrl(s.ctaUrl),
+          items: Array.isArray(s.items)
+            ? s.items.map((item) => String(item).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+            : [],
+        };
+      })
+      .filter((s): s is CustomWebsiteSection => Boolean(s))
     : current.customSections;
 
   const validCustomKeys = new Set(nextCustomSections.map((s) => `custom:${s.id}`));
   const builtInSet = new Set<string>(DEFAULT_SECTION_ORDER);
   const nextSectionOrder: string[] = Array.isArray(body.sectionOrder)
     ? [
-        ...new Set(
-          body.sectionOrder
-            .map((k) => String(k).trim())
-            .filter((k) => builtInSet.has(k) || validCustomKeys.has(k)),
-        ),
-      ]
+      ...new Set(
+        body.sectionOrder
+          .map((k) => String(k).trim())
+          .filter((k) => builtInSet.has(k) || validCustomKeys.has(k)),
+      ),
+    ]
     : [...current.sectionOrder];
   for (const key of DEFAULT_SECTION_ORDER) {
     if (!nextSectionOrder.includes(key)) nextSectionOrder.push(key);
@@ -1177,6 +1179,81 @@ router.post('/hotel/switch-branch', requireHotelManagement, asyncRoute(async (re
     ok: true,
     token: accessToken,
     restaurant: targetStaff.restaurant,
+  });
+}));
+
+router.get('/hotel/eod-digest', requireHotelManagement, asyncRoute(async (req, res) => {
+  const restaurantId = req.auth!.restaurantId;
+  const ownerPhone = String(req.query.phone || '').trim();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const [restaurant, paidToday, menuItems, ingredients, wasteLogs] = await Promise.all([
+    prisma.restaurant.findUnique({ where: { id: restaurantId }, select: { name: true } }),
+    prisma.order.findMany({
+      where: {
+        restaurantId,
+        paymentStatus: 'paid',
+        status: { not: 'cancelled' },
+        OR: [{ paidAt: { gte: startOfToday } }, { createdAt: { gte: startOfToday } }],
+      },
+    }),
+    prisma.menuItem.findMany({ where: { restaurantId }, select: { id: true, recipe: true } }),
+    prisma.ingredient.findMany({ where: { restaurantId }, select: { id: true, costPerUnit: true, stock: true, lowStockThreshold: true } }),
+    prisma.auditLog.findMany({
+      where: { restaurantId, createdAt: { gte: startOfToday }, action: { in: ['inventory.waste', 'order.cancelled'] } },
+      select: { details: true },
+    }),
+  ]);
+
+  const recipeMap = new Map(menuItems.map((m) => [m.id, m.recipe.map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity }))]));
+  const costMap = new Map(ingredients.map((i) => [i.id, i.costPerUnit]));
+
+  let grossSales = 0;
+  let cashTotal = 0;
+  let digitalTotal = 0;
+  let revenueExTax = 0;
+  let recipeCogs = 0;
+
+  for (const ord of paidToday) {
+    grossSales += ord.total;
+    if ((ord.paymentMethod || '').toLowerCase() === 'cash') cashTotal += ord.total;
+    else digitalTotal += ord.total;
+    const m = computeOrderMargin(ord.subtotal, ord.items, recipeMap, costMap);
+    revenueExTax += m.revenueExTax;
+    recipeCogs += m.recipeCost;
+  }
+
+  const marginPct = revenueExTax > 0 ? roundMoney(((revenueExTax - recipeCogs) / revenueExTax) * 100) : 0;
+  const lowStockCount = ingredients.filter((i) => i.stock <= i.lowStockThreshold).length;
+  let wastageLoss = 0;
+  for (const w of wasteLogs) {
+    const m = /(?:loss\s*₹|₹)\s*([0-9]+(?:\.[0-9]+)?)/i.exec(w.details);
+    if (m) wastageLoss += Number(m[1]) || 0;
+  }
+
+  const dateLabel = startOfToday.toLocaleDateString('en-IN');
+  const text = [
+    `*${restaurant?.name || 'Restaurant'} — EOD Digest (${dateLabel})*`,
+    `• Gross Sales (${paidToday.length} bills): ₹${roundMoney(grossSales).toLocaleString('en-IN')}`,
+    `• Cash: ₹${roundMoney(cashTotal).toLocaleString('en-IN')} | Digital/UPI: ₹${roundMoney(digitalTotal).toLocaleString('en-IN')}`,
+    `• Food Margin: ${marginPct}% (COGS ₹${roundMoney(recipeCogs).toLocaleString('en-IN')})`,
+    `• Wastage / Voids Today: ₹${roundMoney(wastageLoss).toLocaleString('en-IN')}`,
+    `• Low-Stock Alerts for Tomorrow: ${lowStockCount} item(s)`,
+  ].join('\n');
+
+  return res.json({
+    summaryText: text,
+    whatsappUrl: ownerPhone ? buildWhatsAppLink(ownerPhone, text) : '',
+    metrics: {
+      billCount: paidToday.length,
+      grossSales: roundMoney(grossSales),
+      cashTotal: roundMoney(cashTotal),
+      digitalTotal: roundMoney(digitalTotal),
+      marginPct,
+      wastageLoss: roundMoney(wastageLoss),
+      lowStockCount,
+    },
   });
 }));
 

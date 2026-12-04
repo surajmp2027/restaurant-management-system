@@ -1,3 +1,5 @@
+import { getConsentState } from './consent';
+
 const UTM_KEY = 'websone-utm';
 
 export type UtmData = {
@@ -13,6 +15,10 @@ const UTM_PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm
 
 export function captureUtmParams(): UtmData {
   try {
+    if (!getConsentState().analytics) {
+      sessionStorage.removeItem(UTM_KEY);
+      return {};
+    }
     const search = new URLSearchParams(window.location.search);
     const next: UtmData = {};
     for (const key of UTM_PARAMS) {

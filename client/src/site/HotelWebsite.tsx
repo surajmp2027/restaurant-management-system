@@ -19,6 +19,7 @@ import { API_BASE_URL, apiFetch } from '../api';
 import {
   BackToTopButton,
   CopyButton,
+  DraggableMarquee,
   FloatingContactButton,
   PageLoader,
   Reveal,
@@ -112,6 +113,7 @@ export type SiteResponse = {
   website: WebsiteConfig;
   menu: SiteMenuItem[];
   reviews: SiteReview[];
+  liveOccupancy?: { availableTables: number; totalTables: number; estimatedWaitMinutes: number };
 };
 
 const inr = (value: number) => `₹${Number(value || 0).toLocaleString('en-IN')}`;
@@ -122,6 +124,7 @@ export function HotelWebsiteView({
   website,
   menu,
   reviews,
+  liveOccupancy,
   previewMode = false,
   compactPreview = false,
 }: {
@@ -129,6 +132,7 @@ export function HotelWebsiteView({
   website: WebsiteConfig;
   menu: SiteMenuItem[];
   reviews: SiteReview[];
+  liveOccupancy?: { availableTables: number; totalTables: number; estimatedWaitMinutes: number };
   previewMode?: boolean;
   compactPreview?: boolean;
 }) {
@@ -688,9 +692,9 @@ export function HotelWebsiteView({
               Guest reviews submitted from dining tables appear here live.
             </p>
           ) : (
-            <div className={`grid gap-4 ${compactPreview ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+            <DraggableMarquee speedPxPerSec={30}>
               {reviews.map((r, idx) => (
-                <article key={r.id || r._id || idx} className={`rounded-2xl border p-4 shadow-sm ${theme.cardBg}`}>
+                <article key={r.id || r._id || idx} className={`w-[280px] shrink-0 rounded-2xl border p-4 shadow-sm sm:w-[330px] ${theme.cardBg}`}>
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-bold text-amber-500">
                       {'★'.repeat(r.rating)}{'☆'.repeat(Math.max(0, 5 - r.rating))}
@@ -704,7 +708,7 @@ export function HotelWebsiteView({
                   </p>
                 </article>
               ))}
-            </div>
+            </DraggableMarquee>
           )}
         </section>
       );
@@ -959,7 +963,13 @@ export function HotelWebsiteView({
             <div className="flex items-center gap-2 opacity-90">
               <Star size={14} className="shrink-0 text-amber-400" />
               <span className="truncate">
-                {avgRating ? `${avgRating} ★ (${reviews.length} reviews)` : 'Verified Dining'}
+                {liveOccupancy
+                  ? liveOccupancy.availableTables > 0
+                    ? `${liveOccupancy.availableTables} tables open · No wait`
+                    : `Full · ~${liveOccupancy.estimatedWaitMinutes}m wait`
+                  : avgRating
+                    ? `${avgRating} ★ (${reviews.length} reviews)`
+                    : 'Verified Dining'}
               </span>
             </div>
           </div>
@@ -1200,6 +1210,7 @@ export default function HotelWebsite() {
       website={data.website}
       menu={data.menu}
       reviews={data.reviews}
+      liveOccupancy={data.liveOccupancy}
     />
   );
 }

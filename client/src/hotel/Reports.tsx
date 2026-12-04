@@ -62,6 +62,8 @@ export default function Reports() {
   const [promoMinInput, setPromoMinInput] = useState('499');
   const [promos, setPromos] = useState<Array<{ code: string; discountPct: number; minOrder: number; label: string }>>([]);
   const [savingGst, setSavingGst] = useState(false);
+  const [ownerPhone, setOwnerPhone] = useState('');
+  const [eodDigest, setEodDigest] = useState<{ summaryText: string; whatsappUrl: string } | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const auditPagination = usePagination(auditLogs, 10);
   const [error, setError] = useState('');
@@ -295,14 +297,47 @@ export default function Reports() {
                   <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">End-of-Shift Handover</p>
                   <h2 className="m-0 mt-0.5 text-sm font-bold">Waiter cash ledger, station prep &amp; table calls</h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 px-3 py-1.5 text-xs font-bold hover:bg-paper print:hidden"
-                >
-                  <Printer size={13} /> Print shift sheet
-                </button>
+                <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  <input
+                    value={ownerPhone}
+                    onChange={(e) => setOwnerPhone(e.target.value)}
+                    placeholder="Owner WhatsApp (+91…)"
+                    className="w-40 rounded-lg border border-ink/15 px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch<{ summaryText: string; whatsappUrl: string }>(
+                          `/hotel/eod-digest${ownerPhone.trim() ? `?phone=${encodeURIComponent(ownerPhone.trim())}` : ''}`,
+                          { token: localStorage.getItem('websone-token') || '' },
+                        );
+                        setEodDigest(res);
+                        if (res.whatsappUrl) {
+                          window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
+                        }
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Could not build EOD digest.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-moss px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    Send EOD Owner Summary
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 px-3 py-1.5 text-xs font-bold hover:bg-paper"
+                  >
+                    <Printer size={13} /> Print shift sheet
+                  </button>
+                </div>
               </header>
+              {eodDigest && (
+                <pre className="mb-3 whitespace-pre-wrap rounded-lg border border-moss/25 bg-leaf/40 p-3 font-sans text-xs text-ink">
+                  {eodDigest.summaryText}
+                </pre>
+              )}
               <div className="grid gap-4 lg:grid-cols-3">
                 <div className="rounded-lg bg-paper p-3">
                   <p className="m-0 text-[10px] font-bold uppercase tracking-wider text-ink/55">Cash collected per waiter</p>

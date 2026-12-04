@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { isValidObjectId, param, withMongoId, withMongoIds } from '../lib/serializers.js';
+import { getMenuExtraMap, setMenuExtra } from '../lib/menu-extra.js';
 import { validateBody } from '../lib/validate.js';
 import { requireModulePermission } from '../lib/staff-permissions.js';
 import { requireRoles } from '../middleware/auth.js';
@@ -45,6 +46,10 @@ const createMenuSchema = z.object({
   pairedItemIds: z.array(z.string()).default([]),
   isAvailable: z.boolean().default(true),
   station: z.string().trim().min(1).max(40).default('hot-line'),
+  translations: z.object({
+    hi: z.object({ name: z.string().max(120).optional(), description: z.string().max(500).optional() }).optional(),
+    kn: z.object({ name: z.string().max(120).optional(), description: z.string().max(500).optional() }).optional(),
+  }).optional(),
 });
 
 const updateMenuSchema = createMenuSchema.partial().refine(
@@ -137,15 +142,28 @@ async function saveRestaurantStations(restaurantId: string, stations: string[]):
 }
 
 router.get('/', asyncRoute(async (req, res) => {
-  const items = await prisma.menuItem.findMany({
-    where: { restaurantId: req.auth!.restaurantId },
-    orderBy: [{ category: 'asc' }, { name: 'asc' }],
-  });
+  const [items, extraMap] = await Promise.all([
+    prisma.menuItem.findMany({
+      where: { restaurantId: req.auth!.restaurantId },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    }),
+    getMenuExtraMap(req.auth!.restaurantId),
+  ]);
   const [categories, stations] = await Promise.all([
     getRestaurantCategories(req.auth!.restaurantId, items.map((i) => i.category)),
     getRestaurantStations(req.auth!.restaurantId, items.map((i) => i.station)),
   ]);
-  return res.json({ items: withMongoIds(items), categories, stations });
+  const enriched = withMongoIds(items)
+    .map((item) => {
+      const ext = extraMap.get(item._id);
+      return {
+        ...item,
+        sortOrder: ext?.sortOrder ?? 9999,
+        translations: ext?.translations || {},
+      };
+    })
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  return res.json({ items: enriched, categories, stations });
 }));
 
 const stationCreateSchema = z.object({ name: z.string().trim().min(1).max(40) });
@@ -284,16 +302,37 @@ router.delete(
   }),
 );
 
+router.patch(
+  '/reorder',
+  requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
+  asyncRoute(async (req, res) => {
+    const restaurantId = req.auth!.restaurantId;
+    const orderedIds = Array.isArray(req.body?.orderedIds) ? (req.body.orderedIds as string[]).filter(isValidObjectId) : [];
+    const categoryOrder = Array.isArray(req.body?.categoryOrder) ? (req.body.categoryOrder as string[]).map((c) => String(c).trim()).filter(Boolean) : [];
+    for (let i = 0; i < orderedIds.length; i += 1) {
+      await setMenuExtra(orderedIds[i], { sortOrder: i });
+    }
+    if (categoryOrder.length > 0) {
+      await saveRestaurantCategories(restaurantId, categoryOrder);
+    }
+    const io = req.app.get('io') as SocketServer;
+    io.to(restaurantRoom(restaurantId)).to(publicMenuRoom(restaurantId)).emit('menu:updated', { reordered: true });
+    return res.json({ ok: true });
+  }),
+);
+
 router.post(
   '/',
   requireModulePermission('Menu'),
   requireRoles('hotel-superadmin', 'hotel-admin', 'admin', 'manager'),
   validateBody(createMenuSchema),
   asyncRoute(async (req, res) => {
+    const { translations, ...prismaBody } = req.body as z.infer<typeof createMenuSchema>;
     const item = await prisma.menuItem.create({
-      data: { ...req.body, restaurantId: req.auth!.restaurantId },
+      data: { ...prismaBody, restaurantId: req.auth!.restaurantId },
     });
-    const payload = withMongoId(item);
+    if (translations) await setMenuExtra(item.id, { translations });
+    const payload = { ...withMongoId(item), translations: translations || {} };
     (req.app.get('io') as SocketServer).to(restaurantRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
     return res.status(201).json({ item: payload });
   }),
@@ -318,11 +357,13 @@ router.patch(
       return res.status(403).json({ error: 'Manager access is required to edit dish details.' });
     }
 
-    const item = await prisma.menuItem.update({
-      where: { id: existing.id },
-      data: req.body,
-    });
-    const payload = withMongoId(item);
+    const { translations, ...prismaBody } = req.body as z.infer<typeof updateMenuSchema>;
+    const item = Object.keys(prismaBody).length > 0
+      ? await prisma.menuItem.update({ where: { id: existing.id }, data: prismaBody })
+      : existing;
+    if (translations) await setMenuExtra(item.id, { translations });
+    const extra = (await getMenuExtraMap(req.auth!.restaurantId)).get(item.id);
+    const payload = { ...withMongoId(item), translations: translations || extra?.translations || {} };
     const io = req.app.get('io') as SocketServer;
     io.to(restaurantRoom(req.auth!.restaurantId)).to(publicMenuRoom(req.auth!.restaurantId)).emit('menu:updated', payload);
     return res.json({ item: payload });

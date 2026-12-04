@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -26,7 +28,11 @@ import tablesRouter from './routes/tables.js';
 import waitlistRouter from './routes/waitlist.js';
 
 const app = express();
-const server = http.createServer(app);
+const sslKeyPath = process.env.HTTPS_KEY_PATH;
+const sslCertPath = process.env.HTTPS_CERT_PATH;
+const server = sslKeyPath && sslCertPath && fs.existsSync(sslKeyPath) && fs.existsSync(sslCertPath)
+  ? https.createServer({ key: fs.readFileSync(sslKeyPath), cert: fs.readFileSync(sslCertPath) }, app)
+  : http.createServer(app);
 server.headersTimeout = 15_000;
 server.requestTimeout = 30_000;
 server.keepAliveTimeout = 5_000;

@@ -28,7 +28,7 @@ const updateTableSchema = z.object({
   floor: z.string().trim().min(1).max(60).optional(),
   positionX: z.number().min(0).max(100).optional(),
   positionY: z.number().min(0).max(100).optional(),
-  status: z.enum(['available', 'seated', 'needs-help', 'ready']).optional(),
+  status: z.enum(['available', 'seated', 'needs-help', 'ready', 'cleaning']).optional(),
 }).refine((data) => Object.keys(data).length > 0, { message: 'Provide at least one editable table field.' });
 
 const targetTableSchema = z.object({

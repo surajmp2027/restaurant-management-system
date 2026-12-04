@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../lib/async-route.js';
 import { enumerationGuard, recordInvalidTableLookup } from '../lib/enumeration-guard.js';
 import { effectiveMenuPrice, resolveMenuOptions } from '../lib/menu-pricing.js';
+import { getMenuExtraMap } from '../lib/menu-extra.js';
 import { sendPushToRestaurant, storePushSubscription } from '../lib/push.js';
 import { syncMenuAvailabilityFromStock } from '../lib/auto86.js';
 import { applyPromoCode, computeSurgeMinutes, getOrderingPaused, getRestaurantExtra } from '../lib/restaurant-status.js';
@@ -109,7 +110,7 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
     return res.status(404).json({ error: 'This table link is not valid.' });
   }
 
-  const [restaurant, rawMenu, activePin, restaurantExtra] = await Promise.all([
+  const [restaurant, rawMenu, activePin, restaurantExtra, allTables, waitingParties, menuExtraMap] = await Promise.all([
     prisma.restaurant.findUnique({
       where: { id: table.restaurantId },
       select: { id: true, name: true, settings: true },
@@ -119,11 +120,34 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
     }),
     getTablePin(table.id),
     getRestaurantExtra(table.restaurantId),
+    prisma.table.findMany({
+      where: { restaurantId: table.restaurantId },
+      select: { status: true },
+    }),
+    prisma.waitlistEntry.count({
+      where: { restaurantId: table.restaurantId, status: { in: ['waiting', 'notified'] } },
+    }),
+    getMenuExtraMap(table.restaurantId),
   ]);
   const orderingPaused = restaurantExtra.orderingPaused;
+  const availableTables = allTables.filter((t) => t.status === 'available').length;
+  const liveOccupancy = {
+    availableTables,
+    totalTables: allTables.length,
+    estimatedWaitMinutes: availableTables > 0 ? 0 : Math.max(8, waitingParties * 8),
+  };
 
   const now = new Date();
-  const menu = rawMenu.map((item) => toPublicMenuItem(item, now));
+  const menu = rawMenu
+    .map((item) => {
+      const ext = menuExtraMap.get(item.id);
+      return {
+        ...toPublicMenuItem(item, now),
+        sortOrder: ext?.sortOrder ?? 9999,
+        translations: ext?.translations || {},
+      };
+    })
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   // Smart recommendations: combos, drinks/desserts, or explicitly paired items
   const recommendations = menu
@@ -151,6 +175,7 @@ router.get('/tables/:code', tableReadLimiter, enumerationGuard, asyncRoute(async
     menu,
     sharedCart: table.sharedCart || [],
     recommendations,
+    liveOccupancy,
   });
 }));
 
@@ -761,7 +786,7 @@ router.get('/site/:slug', siteReadLimiter, asyncRoute(async (req, res) => {
   if (!website.enabled) {
     return res.status(404).json({ error: 'Live website is not enabled for this hotel.' });
   }
-  const [menuItems, rawReviews, hiddenReviewIds] = await Promise.all([
+  const [menuItems, rawReviews, hiddenReviewIds, allTables, waitingParties] = await Promise.all([
     prisma.menuItem.findMany({
       where: { restaurantId: restaurant.id, isAvailable: true },
       orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -773,7 +798,20 @@ router.get('/site/:slug', siteReadLimiter, asyncRoute(async (req, res) => {
       select: { id: true, rating: true, comment: true, createdAt: true },
     }),
     getHiddenReviewIds(restaurant.id),
+    prisma.table.findMany({
+      where: { restaurantId: restaurant.id },
+      select: { status: true },
+    }),
+    prisma.waitlistEntry.count({
+      where: { restaurantId: restaurant.id, status: { in: ['waiting', 'notified'] } },
+    }),
   ]);
+  const availableTables = allTables.filter((t) => t.status === 'available').length;
+  const liveOccupancy = {
+    availableTables,
+    totalTables: allTables.length,
+    estimatedWaitMinutes: availableTables > 0 ? 0 : Math.max(8, waitingParties * 8),
+  };
   const now = new Date();
   const menu = menuItems.map((item) => toPublicMenuItem(item, now));
   const reviews = rawReviews.filter((r) => !hiddenReviewIds.has(r.id)).slice(0, 30);
@@ -782,6 +820,7 @@ router.get('/site/:slug', siteReadLimiter, asyncRoute(async (req, res) => {
     website,
     menu,
     reviews,
+    liveOccupancy,
   });
 }));
 
