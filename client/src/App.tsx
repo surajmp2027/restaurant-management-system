@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Command,
   BarChart3,
   CreditCard,
   ExternalLink,
@@ -234,8 +235,13 @@ export function Workspace() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearchQuery("");
-        setSearchOpen(true);
+        setSearchOpen((prev) => {
+          if (!prev) {
+            setSearchQuery("");
+            setPaletteIndex(0);
+          }
+          return !prev;
+        });
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -259,6 +265,9 @@ export function Workspace() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; category: string; title: string; subtitle: string; badge: string; view: View }[]>([]);
   const [searching, setSearching] = useState(false);
+  const [focusTableId, setFocusTableId] = useState<string | null>(null);
+  const [paletteIndex, setPaletteIndex] = useState(0);
+  const [paletteMenu, setPaletteMenu] = useState<{ _id: string; name: string; price: number; isAvailable: boolean; category?: string }[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<{ id: string; text: string; time: string }[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -277,6 +286,17 @@ export function Workspace() {
     assignedFloors?: string[];
     assignedTableIds?: string[];
   } | null>(null);
+
+  useEffect(() => {
+    if (!searchOpen || !authenticated) return;
+    apiFetch<{ items: { _id: string; name: string; price: number; isAvailable: boolean; category?: string }[] }>("/menu")
+      .then((res) => setPaletteMenu(res.items || []))
+      .catch(() => {});
+  }, [searchOpen, authenticated]);
+
+  useEffect(() => {
+    setPaletteIndex(0);
+  }, [searchQuery, searchOpen]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -710,11 +730,15 @@ export function Workspace() {
               {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
             </button>
             <button
-              aria-label="Search"
-              onClick={() => { setSearchQuery(""); setSearchOpen(true); }}
-              className="grid h-9 w-9 place-items-center rounded-lg text-ink/60 hover:bg-paper"
+              aria-label="Command palette (Ctrl+K)"
+              onClick={() => { setSearchQuery(""); setPaletteIndex(0); setSearchOpen(true); }}
+              className="flex h-9 items-center gap-2 rounded-lg border border-ink/10 bg-paper/70 px-2.5 text-xs text-ink/65 transition hover:border-moss/40 hover:text-ink"
             >
-              <Search size={18} />
+              <Search size={15} />
+              <span className="hidden md:inline">Jump or 86…</span>
+              <kbd className="hidden items-center gap-0.5 rounded border border-ink/15 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink/55 md:inline-flex">
+                <Command size={10} />K
+              </kbd>
             </button>
             <button
               aria-label="Notifications"
@@ -752,6 +776,7 @@ export function Workspace() {
               openQrs={() => setShowQrs(true)}
               assignedFloors={currentUser?.assignedFloors}
               assignedTableIds={currentUser?.assignedTableIds}
+              focusTableId={focusTableId}
             />
           )}
           {view === "Kitchen" && (
@@ -829,67 +854,266 @@ export function Workspace() {
           </div>
         </div>
       )}
-      {searchOpen && (
-        <div
-          onClick={() => setSearchOpen(false)}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-ink/50 p-4 pt-20"
-        >
-          <section
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setSearchOpen(false); }}
-            className="w-full max-w-lg rounded-xl bg-white p-4 shadow-2xl"
+      {searchOpen && (() => {
+        const rawQ = searchQuery.trim().toLowerCase();
+        const is86Intent = rawQ.startsWith("86 ") || rawQ === "86";
+        const dishTerm = is86Intent ? rawQ.replace(/^86\s*/, "").trim() : rawQ;
+        const allowedNav = navigation.filter(
+          ({ name }) =>
+            (name !== "Website" || Boolean(restaurant?.websiteEnabled)) &&
+            (!currentUser?.permissions || currentUser.permissions.includes(name)),
+        );
+
+        type PaletteItem = {
+          id: string;
+          category: string;
+          title: string;
+          subtitle: string;
+          badge: string;
+          run: () => void;
+        };
+
+        const toggleMenu86 = async (dish: { _id: string; name: string; isAvailable: boolean }) => {
+          const next = !dish.isAvailable;
+          setSearchOpen(false);
+          try {
+            await apiFetch(`/menu/${dish._id}`, { method: "PATCH", body: { isAvailable: next } });
+            setPaletteMenu((cur) => cur.map((m) => (m._id === dish._id ? { ...m, isAvailable: next } : m)));
+            notify(
+              next ? `${dish.name} back in stock` : `86'd ${dish.name} (sold out)`,
+              async () => {
+                try {
+                  await apiFetch(`/menu/${dish._id}`, { method: "PATCH", body: { isAvailable: !next } });
+                  setPaletteMenu((cur) => cur.map((m) => (m._id === dish._id ? { ...m, isAvailable: !next } : m)));
+                } catch { /* ignore */ }
+              },
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : "Could not update dish stock.");
+          }
+        };
+
+        const items: PaletteItem[] = [];
+
+        if (is86Intent || dishTerm.length >= 2) {
+          paletteMenu
+            .filter((d) => !dishTerm || d.name.toLowerCase().includes(dishTerm) || (d.category || "").toLowerCase().includes(dishTerm))
+            .slice(0, is86Intent ? 8 : 4)
+            .forEach((d) => {
+              items.push({
+                id: `dish-${d._id}`,
+                category: d.isAvailable ? "86 Dish" : "Restock",
+                title: `${d.isAvailable ? "86 (Sold out)" : "Restock"}: ${d.name}`,
+                subtitle: `${d.category || "Menu"} · ${inr(d.price)}`,
+                badge: d.isAvailable ? "In stock" : "86'd",
+                run: () => void toggleMenu86(d),
+              });
+            });
+        }
+
+        if (!is86Intent) {
+          tables
+            .filter((tItem) => !rawQ || tItem.label.toLowerCase().includes(rawQ) || tItem.floor.toLowerCase().includes(rawQ) || tItem.state.toLowerCase().includes(rawQ))
+            .slice(0, rawQ ? 6 : 3)
+            .forEach((tItem) => {
+              items.push({
+                id: `table-${tItem.apiId || tItem.id}`,
+                category: "Table",
+                title: tItem.label,
+                subtitle: `${tItem.floor} · ${tItem.seats} seats`,
+                badge: tItem.state,
+                run: () => {
+                  setFocusTableId(tItem.apiId || null);
+                  setView("Floor");
+                  setSearchOpen(false);
+                },
+              });
+            });
+
+          orders
+            .filter((o) => !rawQ || o.id.toLowerCase().includes(rawQ) || o.table.toLowerCase().includes(rawQ) || o.items.toLowerCase().includes(rawQ))
+            .slice(0, rawQ ? 6 : 3)
+            .forEach((o) => {
+              items.push({
+                id: `order-${o.id}`,
+                category: "Order",
+                title: `${o.id} · ${o.table}`,
+                subtitle: o.items,
+                badge: `${o.status} · ${inr(o.amount)}`,
+                run: () => {
+                  setView(o.status === "Served" ? "Orders" : "Kitchen");
+                  setSearchOpen(false);
+                },
+              });
+            });
+
+          allowedNav
+            .filter((n) => !rawQ || n.name.toLowerCase().includes(rawQ))
+            .forEach((n) => {
+              items.push({
+                id: `tab-${n.name}`,
+                category: "Tab",
+                title: `Go to ${n.name}`,
+                subtitle: viewRoutes[n.name],
+                badge: "Switch tab",
+                run: () => { setView(n.name); setSearchOpen(false); },
+              });
+            });
+
+          if (!rawQ || "settings profile wifi gstin account".includes(rawQ) || "settings".includes(rawQ)) {
+            items.push({
+              id: "action-settings",
+              category: "Tab",
+              title: "Go to Settings & Account",
+              subtitle: "Wi-Fi, GSTIN, restaurant profile & staff preferences",
+              badge: "Settings",
+              run: () => { setProfileOpen(true); setSearchOpen(false); },
+            });
+          }
+
+          if (!rawQ || "qr print table code".includes(rawQ)) {
+            items.push({
+              id: "action-qrs",
+              category: "Action",
+              title: "Print Table QR Codes",
+              subtitle: "Open printable table QR cards",
+              badge: "Quick action",
+              run: () => { setShowQrs(true); setSearchOpen(false); },
+            });
+          }
+
+          if (!rawQ || "pause resume qr ordering rush".includes(rawQ)) {
+            items.push({
+              id: "action-qr-pause",
+              category: "Action",
+              title: orderingPaused ? "Resume QR Ordering" : "Pause QR Ordering (Rush)",
+              subtitle: orderingPaused ? "Allow guests to submit new orders" : "Temporarily pause incoming guest QR orders",
+              badge: orderingPaused ? "Paused" : "Live",
+              run: async () => {
+                setSearchOpen(false);
+                const next = !orderingPaused;
+                try {
+                  const res = await apiFetch<{ settings?: { orderingPaused?: boolean } }>("/hotel/settings", {
+                    method: "PATCH",
+                    body: { orderingPaused: next },
+                  });
+                  setOrderingPaused(Boolean(res.settings?.orderingPaused));
+                  notify(next ? "QR ordering paused for rush control." : "QR ordering resumed.");
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : "Could not update ordering status.");
+                }
+              },
+            });
+          }
+
+          if (!rawQ || "dark light theme mode".includes(rawQ)) {
+            items.push({
+              id: "action-theme",
+              category: "Action",
+              title: theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode",
+              subtitle: "Toggle workspace appearance",
+              badge: "Theme",
+              run: () => { toggleTheme(); setSearchOpen(false); },
+            });
+          }
+
+          searchResults
+            .filter((sr) => !items.some((i) => i.title === sr.title))
+            .forEach((sr) => {
+              items.push({
+                id: `sr-${sr.category}-${sr.id}`,
+                category: sr.category,
+                title: sr.title,
+                subtitle: sr.subtitle,
+                badge: sr.badge,
+                run: () => { setView(sr.view); setSearchOpen(false); },
+              });
+            });
+        }
+
+        const safeIndex = items.length ? Math.min(paletteIndex, items.length - 1) : 0;
+
+        return (
+          <div
+            onClick={() => setSearchOpen(false)}
+            className="fixed inset-0 z-50 flex items-start justify-center bg-ink/50 p-4 pt-16 sm:pt-20"
           >
-            <div className="flex items-center gap-2 border-b border-ink/10 pb-3">
-              <Search size={16} className="text-ink/45" />
-              <input
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tables, orders, menu, inventory, team, or pages… (Ctrl+K)"
-                className="flex-1 border-0 text-sm outline-none"
-              />
-              <button onClick={() => setSearchOpen(false)} aria-label="Close"><X size={16} /></button>
-            </div>
-            <div className="mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1 text-xs">
-              {searching && <p className="px-3 py-2 text-[11px] text-ink/45">Searching workspace…</p>}
-              {searchResults.map((item) => (
+            <section
+              role="dialog"
+              aria-label="Manager Command Palette"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSearchOpen(false);
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setPaletteIndex((i) => (items.length ? (i + 1) % items.length : 0));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPaletteIndex((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
+                } else if (e.key === "Enter" && items[safeIndex]) {
+                  e.preventDefault();
+                  items[safeIndex].run();
+                }
+              }}
+              className="w-full max-w-xl overflow-hidden rounded-2xl border border-ink/10 bg-white shadow-2xl"
+            >
+              <div className="flex items-center gap-2.5 border-b border-ink/10 px-4 py-3">
+                <Search size={16} className="shrink-0 text-moss" />
+                <input
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Type a table, order #, '86 paneer', or tab (Floor, Kitchen, Billing, Settings)…"
+                  className="flex-1 border-0 bg-transparent text-sm outline-none"
+                />
                 <button
-                  key={`${item.category}-${item.id}`}
-                  onClick={() => { setView(item.view); setSearchOpen(false); }}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-paper"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close"
+                  className="rounded-md p-1 text-ink/50 hover:bg-paper hover:text-ink"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-leaf px-1.5 py-0.5 text-[9px] font-bold uppercase text-moss">{item.category}</span>
-                      <b className="truncate">{item.title}</b>
-                    </div>
-                    <small className="block truncate text-[10px] text-ink/50">{item.subtitle}</small>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-paper px-2 py-0.5 text-[10px] font-semibold text-ink/60">{item.badge}</span>
+                  <X size={16} />
                 </button>
-              ))}
-              {navigation
-                .filter((n) => n.name.toLowerCase().includes(searchQuery.toLowerCase()))
-                .map((n) => (
-                  <button
-                    key={n.name}
-                    onClick={() => { setView(n.name); setSearchOpen(false); }}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-paper"
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="rounded bg-paper px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink/55">Page</span>
-                      <b>{n.name}</b>
-                    </span>
-                    <span className="text-[10px] text-ink/45">{viewRoutes[n.name]}</span>
-                  </button>
-                ))}
-              {searchQuery.trim() && !searching && searchResults.length === 0 && navigation.filter((n) => n.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
-                <p className="py-4 text-center text-ink/45">No matching records in this workspace.</p>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
+              </div>
+              <div className="max-h-80 space-y-1 overflow-y-auto p-2 text-xs">
+                {searching && <p className="px-3 py-1.5 text-[11px] text-ink/45">Searching workspace…</p>}
+                {items.map((item, idx) => {
+                  const active = idx === safeIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => setPaletteIndex(idx)}
+                      onClick={item.run}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition ${active ? "bg-leaf/70 ring-1 ring-moss/30" : "hover:bg-paper"}`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${item.category === "86 Dish" ? "bg-orange-100 text-coral" : item.category === "Restock" ? "bg-emerald-100 text-moss" : item.category === "Table" ? "bg-leaf text-moss" : item.category === "Order" ? "bg-amber-100 text-amber-800" : "bg-paper text-ink/60"}`}>
+                            {item.category}
+                          </span>
+                          <b className="truncate">{item.title}</b>
+                        </div>
+                        <small className="block truncate text-[10px] text-ink/55">{item.subtitle}</small>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-paper px-2.5 py-0.5 text-[10px] font-semibold text-ink/65">
+                        {item.badge}
+                      </span>
+                    </button>
+                  );
+                })}
+                {items.length === 0 && !searching && (
+                  <p className="py-6 text-center text-ink/45">No matching tables, orders, dishes, or commands.</p>
+                )}
+              </div>
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-ink/10 bg-paper/60 px-4 py-2 text-[10px] text-ink/55">
+                <span>Tip: type <b className="text-ink">86 dish</b> to mark sold out · <b className="text-ink">Table 4</b> to jump to floor</span>
+                <span>↑↓ Navigate · ↵ Run · Esc Close</span>
+              </footer>
+            </section>
+          </div>
+        );
+      })()}
       {supportOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4">
           <section className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">

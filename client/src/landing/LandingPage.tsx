@@ -115,10 +115,10 @@ const STEPS = [
 ];
 
 const BENEFITS = [
-  { metric: '0 app installs', label: 'Instant browser QR menu', detail: 'Guests scan and order in under 5 seconds on any phone.' },
-  { metric: '1-click', label: 'Table-wide settlement', detail: 'Combine open orders or split bills at busy tables without calculator errors.' },
-  { metric: 'Real-time', label: 'Inventory & margin control', detail: 'Know your exact ingredient cost and low-stock items before service starts.' },
-  { metric: '0% fee', label: 'Direct website reservations', detail: 'Turn website visitors into confirmed table bookings straight in your waitlist.' },
+  { metric: '0 app installs', label: 'Instant browser QR menu', detail: 'Guests scan and order in under 5 seconds on any phone.', image: '/images/benefit-qr-menu.jpg', alt: 'Guest scanning a tabletop QR menu from a browser' },
+  { metric: '1-click', label: 'Table-wide settlement', detail: 'Combine open orders or split bills at busy tables without calculator errors.', image: '/images/benefit-settlement.jpg', alt: 'Table-wide split bill and instant UPI settlement' },
+  { metric: 'Real-time', label: 'Inventory & margin control', detail: 'Know your exact ingredient cost and low-stock items before service starts.', image: '/images/benefit-inventory.jpg', alt: 'Kitchen ingredient inventory and profit margin tracking' },
+  { metric: '0% fee', label: 'Direct website reservations', detail: 'Turn website visitors into confirmed table bookings straight in your waitlist.', image: '/images/benefit-reservations.jpg', alt: 'Direct hotel website table booking calendar' },
 ];
 
 const CASE_STUDIES = [
@@ -717,10 +717,20 @@ export default function LandingPage() {
           </div>
           <div className="gsap-benefits-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {BENEFITS.map((b) => (
-              <div key={b.label} className="gsap-benefit-card rounded-xl border border-ink/10 bg-white p-5">
-                <b className="font-display text-2xl font-extrabold tabular-nums text-moss">{b.metric}</b>
-                <p className="mb-1 mt-1 text-xs font-bold">{b.label}</p>
-                <p className="m-0 text-xs leading-5 text-ink/70">{b.detail}</p>
+              <div key={b.label} className="gsap-benefit-card flex h-full flex-col overflow-hidden rounded-xl border border-ink/10 bg-white transition hover:border-moss/30 hover:shadow-panel">
+                <div className="aspect-[16/10] w-full overflow-hidden border-b border-ink/10 bg-paper/70">
+                  <img
+                    src={b.image}
+                    alt={b.alt}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition duration-500 hover:scale-[1.03]"
+                  />
+                </div>
+                <div className="flex flex-1 flex-col p-5">
+                  <b className="font-display text-2xl font-extrabold tabular-nums text-moss">{b.metric}</b>
+                  <p className="mb-1 mt-1 text-xs font-bold">{b.label}</p>
+                  <p className="m-0 text-xs leading-5 text-ink/70">{b.detail}</p>
+                </div>
               </div>
             ))}
           </div>

@@ -37,6 +37,7 @@ export default function FloorManagement({
   openQrs,
   assignedFloors = [],
   assignedTableIds = [],
+  focusTableId = null,
 }: {
   tables: FloorTable[];
   onTablesChange: (updater: (current: FloorTable[]) => FloorTable[]) => void;
@@ -44,6 +45,7 @@ export default function FloorManagement({
   openQrs?: () => void;
   assignedFloors?: string[];
   assignedTableIds?: string[];
+  focusTableId?: string | null;
 }) {
   const { t } = useLanguage();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -202,6 +204,15 @@ export default function FloorManagement({
     const secs = elapsedSec % 60;
     return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
   };
+
+  useEffect(() => {
+    if (!focusTableId) return;
+    const target = tables.find((tItem) => tItem.apiId === focusTableId);
+    if (target) {
+      if (target.floor) setActiveFloor(target.floor);
+      setSelectedId(focusTableId);
+    }
+  }, [focusTableId, tables]);
 
   useEffect(() => {
     if (!selected) return;
