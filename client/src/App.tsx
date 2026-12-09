@@ -185,6 +185,7 @@ function mapLiveTable(table: {
   positionY?: number;
   status?: string;
   tablePin?: string;
+  callAt?: string;
 }): Table {
   const tableNumber = Number(table.label.match(/\d+/)?.[0] || 0);
   const statusMap: Record<string, Table["state"]> = {
@@ -204,6 +205,7 @@ function mapLiveTable(table: {
     positionX: table.positionX ?? 0,
     positionY: table.positionY ?? 0,
     tablePin: table.tablePin || "",
+    callAt: table.callAt,
   };
 }
 
@@ -247,6 +249,8 @@ export function Workspace() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
   const [notice, setNotice] = useState("");
+  const [undoAction, setUndoAction] = useState<{ label: string; run: () => void } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   const [showQrs, setShowQrs] = useState(false);
@@ -292,9 +296,15 @@ export function Workspace() {
     }, 180);
     return () => window.clearTimeout(timer);
   }, [searchQuery, searchOpen, authenticated]);
-  const notify = (message: string) => {
+  const notify = (message: string, onUndo?: () => void) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2600);
+    setUndoAction(onUndo ? { label: "Undo", run: onUndo } : null);
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => {
+      setNotice("");
+      setUndoAction(null);
+    }, onUndo ? 5000 : 2600);
   };
   const pushAlert = (text: string) => {
     setNotifications((cur) => [{ id: `${Date.now()}-${Math.random()}`, text, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }, ...cur].slice(0, 20));
@@ -315,6 +325,7 @@ export function Workspace() {
   const progress = async (id: string) => {
     const target = orders.find((order) => order.id === id);
     if (!target) return;
+    const prevStatus = target.status;
     const status = nextStatus(target.status);
     if (authenticated && target.apiId) {
       try {
@@ -334,6 +345,19 @@ export function Workspace() {
     setOrders((current) =>
       current.map((order) => (order.id === id ? { ...order, status } : order)),
     );
+    if (authenticated && target.apiId) {
+      notify(`${target.id} moved to ${status}`, async () => {
+        try {
+          await apiFetch(`/orders/${target.apiId}/status`, {
+            method: "PATCH",
+            body: { status: prevStatus.toLowerCase() },
+          });
+          setOrders((cur) => cur.map((o) => (o.id === id ? { ...o, status: prevStatus } : o)));
+        } catch {
+          // ignore
+        }
+      });
+    }
   };
   useEffect(() => {
     localStorage.removeItem("websone-token");
@@ -488,8 +512,29 @@ export function Workspace() {
   };
   if (!sessionReady) {
     return (
-      <div className="grid min-h-screen place-items-center bg-paper text-xs font-semibold text-ink/55">
-        Verifying workspace access…
+      <div className="min-h-screen bg-paper p-5 sm:p-8">
+        <div className="mx-auto max-w-6xl space-y-5">
+          <div className="flex items-center justify-between rounded-xl border border-ink/10 bg-white p-4">
+            <div className="flex items-center gap-3">
+              <span className="skeleton h-9 w-9 rounded-xl" />
+              <span className="skeleton h-4 w-36 rounded" />
+            </div>
+            <span className="rounded-full bg-leaf px-3 py-1 text-[11px] font-bold text-moss">Verifying workspace…</span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="space-y-2 rounded-xl border border-ink/10 bg-white p-4">
+                <span className="skeleton block h-3 w-20 rounded" />
+                <span className="skeleton block h-7 w-16 rounded" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-xl border border-ink/10 bg-white p-5">
+            {[1, 2, 3].map((i) => (
+              <span key={i} className="skeleton block h-14 w-full rounded-lg" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -697,7 +742,7 @@ export function Workspace() {
             />
           )}
           {view === "Overview" && (
-            <OperationsOverview orders={orders} tables={tables} setView={setView} />
+            <OperationsOverview orders={orders} tables={tables} setView={setView} openQrs={() => setShowQrs(true)} />
           )}
           {view === "Floor" && (
             <FloorManagement
@@ -738,10 +783,24 @@ export function Workspace() {
       {notice && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white shadow-panel"
+          className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white shadow-panel"
         >
           <Check size={16} className="text-citrus" />
-          {notice}
+          <span>{notice}</span>
+          {undoAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = undoAction.run;
+                setNotice("");
+                setUndoAction(null);
+                fn();
+              }}
+              className="rounded-full bg-citrus px-3 py-0.5 text-xs font-extrabold text-ink hover:opacity-90"
+            >
+              {undoAction.label}
+            </button>
+          )}
         </div>
       )}
       {profileOpen && (
@@ -1094,10 +1153,11 @@ function Kitchen({
 }: {
   orders: Order[];
   progress: (id: string) => void;
-  notify: (message: string) => void;
+  notify: (message: string, onUndo?: () => void) => void;
 }) {
   const [stationFilter, setStationFilter] = useState("all");
   const [muted, setMuted] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
   const [menuItems, setMenuItems] = useState<{ _id: string; name: string; station: string; isAvailable: boolean }[]>([]);
   const [stationsList, setStationsList] = useState<string[]>(["hot-line", "grill", "bar", "dessert"]);
   const [stationMgrOpen, setStationMgrOpen] = useState(false);
@@ -1173,6 +1233,17 @@ function Kitchen({
       );
       setMenuItems((cur) => cur.map((entry) => (entry._id === item._id ? res.item : entry)));
       notify(res.item.isAvailable ? `${item.name} back in stock` : `86'd: ${item.name} marked out of stock`);
+      notify(res.item.isAvailable ? `${item.name} back in stock` : `86'd: ${item.name} marked out of stock`, async () => {
+        try {
+          const revert = await apiFetch<{ item: { _id: string; name: string; station: string; isAvailable: boolean } }>(
+            `/menu/${item._id}`,
+            { method: "PATCH", token, body: { isAvailable: item.isAvailable } },
+          );
+          setMenuItems((cur) => cur.map((entry) => (entry._id === item._id ? revert.item : entry)));
+        } catch {
+          // ignore
+        }
+      });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not update item.");
     }
@@ -1246,27 +1317,35 @@ function Kitchen({
             <button
               key={st}
               onClick={() => setStationFilter(st)}
-              className={`rounded-lg px-3 py-2 text-xs font-bold capitalize ${stationFilter === st ? "bg-ink text-white" : "bg-white text-ink/60"}`}
+              className={`min-h-[44px] rounded-lg px-3.5 py-2 text-xs font-bold capitalize ${stationFilter === st ? "bg-ink text-white" : "bg-white text-ink/60"}`}
             >
               {st === "all" ? `All stations (${activeOrders.length})` : st}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canManageStations && (
             <button
               onClick={() => { setStationError(""); setRenamingStation(null); setStationMgrOpen(true); }}
-              className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold hover:bg-paper"
+              className="min-h-[44px] rounded-lg border border-ink/10 bg-white px-3.5 py-2 text-xs font-bold hover:bg-paper"
             >
               Manage stations
             </button>
           )}
           <button
+            type="button"
+            onClick={() => setHighContrast((hc) => !hc)}
+            aria-pressed={highContrast}
+            className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-xs font-bold transition ${highContrast ? "border-ink bg-ink text-amber-300" : "border-ink/10 bg-white text-ink"}`}
+          >
+            {highContrast ? "High contrast: On" : "High contrast"}
+          </button>
+          <button
             onClick={() => {
               setMuted((m) => !m);
               if (muted) playOrderChime();
             }}
-            className="rounded-lg border border-ink/10 bg-white px-3 py-2 text-xs font-bold"
+            className="min-h-[44px] rounded-lg border border-ink/10 bg-white px-3.5 py-2 text-xs font-bold"
           >
             {muted ? "Sound: Muted" : "Sound: On"}
           </button>
@@ -1275,14 +1354,24 @@ function Kitchen({
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {kitchenPagination.pagedItems.map((order) => {
-          const agingColor =
-            order.minutes >= 18
+          const agingColor = highContrast
+            ? order.minutes >= 18
+              ? "border-2 border-coral bg-ink text-white"
+              : order.minutes >= 10
+                ? "border-2 border-amber-400 bg-ink text-white"
+                : "border-2 border-white/40 bg-ink text-white"
+            : order.minutes >= 18
               ? "border-coral bg-orange-50/60"
               : order.minutes >= 10
                 ? "border-amber-400 bg-amber-50/30"
                 : "border-moss/25 bg-white";
-          const timerBadge =
-            order.minutes >= 18
+          const timerBadge = highContrast
+            ? order.minutes >= 18
+              ? "text-coral animate-pulse font-extrabold"
+              : order.minutes >= 10
+                ? "text-amber-300 font-bold"
+                : "text-emerald-300 font-bold"
+            : order.minutes >= 18
               ? "text-coral animate-pulse font-extrabold"
               : order.minutes >= 10
                 ? "text-amber-700"
@@ -1298,7 +1387,7 @@ function Kitchen({
               }}
               className={`rounded-xl border p-4 shadow-panel ${agingColor}`}
             >
-              <div className="flex justify-between text-[10px] font-bold text-ink/55">
+              <div className={`flex justify-between text-[10px] font-bold ${highContrast ? "text-white/80" : "text-ink/55"}`}>
                 <span>{order.id} · {order.station || "hot-line"}</span>
                 <span className={`flex items-center gap-1 ${timerBadge}`}>
                   <Clock3 size={12} />
@@ -1313,12 +1402,12 @@ function Kitchen({
                       HOLD COURSE
                     </span>
                   )}
-                  <span className="rounded-full bg-orange-50 px-2 py-1 text-[9px] font-bold text-coral">
+                  <span className={`rounded-full px-2 py-1 text-[9px] font-bold ${highContrast ? "bg-amber-300 text-ink" : "bg-orange-50 text-coral"}`}>
                     {order.status}
                   </span>
                 </div>
               </div>
-              <p className="my-3 rounded-md bg-paper p-2 text-xs text-ink/70">
+              <p className={`my-3 rounded-md p-2 text-xs ${highContrast ? "bg-white/10 text-white font-semibold" : "bg-paper text-ink/70"}`}>
                 {order.items}
               </p>
               <div className="flex gap-2">
@@ -1335,14 +1424,14 @@ function Kitchen({
                         // ignore
                       }
                     }}
-                    className={`rounded-lg border px-2.5 py-2.5 text-[11px] font-bold transition ${order.heldForCourse ? "border-moss bg-leaf text-moss" : "border-amber-300 bg-amber-50 text-amber-800"}`}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2.5 text-[11px] font-bold transition ${order.heldForCourse ? "border-moss bg-leaf text-moss" : "border-amber-300 bg-amber-50 text-amber-800"}`}
                   >
                     {order.heldForCourse ? "Fire now" : "Hold"}
                   </button>
                 )}
                 <button
                   onClick={() => progress(order.id)}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-bold ${highContrast ? "bg-amber-300 text-ink hover:bg-amber-200" : "bg-ink text-white"}`}
                 >
                   <Check size={14} />
                   {order.status === "Ready" ? "Mark served" : order.status === "Preparing" ? "Mark ready" : "Start preparing"}
@@ -1351,596 +1440,596 @@ function Kitchen({
             </article>
           );
         })}
-        {visibleOrders.length === 0 && (
-          <div className="rounded-xl bg-white p-8 text-center text-xs text-ink/50 md:col-span-2 xl:col-span-3">
-            All clear — no active tickets for this station.
+          {visibleOrders.length === 0 && (
+            <div className="rounded-xl bg-white p-8 text-center text-xs text-ink/50 md:col-span-2 xl:col-span-3">
+              All clear — no active tickets for this station.
+            </div>
+          )}
+        </div>
+        <div className="overflow-hidden rounded-xl bg-white shadow-panel">
+          <PaginationBar
+            page={kitchenPagination.page}
+            totalPages={kitchenPagination.totalPages}
+            totalItems={kitchenPagination.totalItems}
+            pageSize={kitchenPagination.pageSize}
+            onPageChange={kitchenPagination.setPage}
+            onPageSizeChange={kitchenPagination.setPageSize}
+          />
+        </div>
+
+        {menuItems.length > 0 && (
+          <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel">
+            <h3 className="mb-3 mt-0 text-xs font-bold uppercase tracking-wider text-ink/55">Quick 86'd / Out-of-Stock Toggle</h3>
+            <div className="flex flex-wrap gap-2">
+              {menuItems.map((item) => (
+                <button
+                  key={item._id}
+                  onClick={() => void toggle86(item)}
+                  className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${item.isAvailable ? "bg-leaf text-moss" : "bg-orange-100 text-coral line-through"}`}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {stationMgrOpen && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+            <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+              <header className="mb-4 flex items-start justify-between">
+                <div>
+                  <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">KITCHEN DISPLAY</p>
+                  <h2 className="m-0 font-display text-xl font-extrabold">Manage Pass &amp; Stations</h2>
+                </div>
+                <button onClick={() => setStationMgrOpen(false)} aria-label="Close"><X size={18} /></button>
+              </header>
+              <div className="flex gap-2">
+                <input
+                  value={newStationName}
+                  onChange={(e) => setNewStationName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void addStation(); }}
+                  placeholder="New station (e.g. tandoor, cold-bar)"
+                  className="flex-1 rounded-lg border border-ink/15 px-3 py-2 text-xs"
+                />
+                <button onClick={() => void addStation()} className="rounded-lg bg-ink px-3.5 py-2 text-xs font-bold text-white">Add</button>
+              </div>
+              {stationError && <p role="alert" className="mt-2 rounded-lg bg-orange-50 p-2.5 text-xs text-coral">{stationError}</p>}
+              <div className="mt-4 max-h-60 space-y-2 overflow-y-auto">
+                {stationsList.map((st) => (
+                  <div key={st} className="flex items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2">
+                    {renamingStation?.oldName === st ? (
+                      <div className="flex flex-1 items-center gap-2">
+                        <input
+                          value={renamingStation.newName}
+                          onChange={(e) => setRenamingStation({ ...renamingStation, newName: e.target.value })}
+                          onKeyDown={(e) => { if (e.key === "Enter") void saveRenameStation(); }}
+                          className="flex-1 rounded-md border border-ink/20 px-2 py-1 text-xs"
+                          autoFocus
+                        />
+                        <button onClick={() => void saveRenameStation()} className="rounded-md bg-moss px-2.5 py-1 text-[10px] font-bold text-white">Save</button>
+                        <button onClick={() => setRenamingStation(null)} className="rounded-md border border-ink/15 px-2 py-1 text-[10px] font-bold">Cancel</button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="text-xs font-semibold capitalize">{st}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button onClick={() => setRenamingStation({ oldName: st, newName: st })} className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold hover:bg-paper">Rename</button>
+                          <button
+                            onClick={() => void deleteStation(st)}
+                            disabled={stationsList.length <= 1}
+                            className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold text-coral hover:bg-orange-50 disabled:opacity-30"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="mb-0 mt-3 text-[10px] text-ink/50">Renaming or removing a station automatically updates menu items assigned to it.</p>
+            </section>
           </div>
         )}
       </div>
-      <div className="overflow-hidden rounded-xl bg-white shadow-panel">
-        <PaginationBar
-          page={kitchenPagination.page}
-          totalPages={kitchenPagination.totalPages}
-          totalItems={kitchenPagination.totalItems}
-          pageSize={kitchenPagination.pageSize}
-          onPageChange={kitchenPagination.setPage}
-          onPageSizeChange={kitchenPagination.setPageSize}
-        />
-      </div>
+      );
+            }
 
-      {menuItems.length > 0 && (
-        <section className="rounded-xl border border-ink/5 bg-white p-4 shadow-panel">
-          <h3 className="mb-3 mt-0 text-xs font-bold uppercase tracking-wider text-ink/55">Quick 86'd / Out-of-Stock Toggle</h3>
-          <div className="flex flex-wrap gap-2">
-            {menuItems.map((item) => (
-              <button
-                key={item._id}
-                onClick={() => void toggle86(item)}
-                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${item.isAvailable ? "bg-leaf text-moss" : "bg-orange-100 text-coral line-through"}`}
-              >
-                {item.name}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {stationMgrOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
-          <section className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
-            <header className="mb-4 flex items-start justify-between">
-              <div>
-                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">KITCHEN DISPLAY</p>
-                <h2 className="m-0 font-display text-xl font-extrabold">Manage Pass &amp; Stations</h2>
-              </div>
-              <button onClick={() => setStationMgrOpen(false)} aria-label="Close"><X size={18} /></button>
-            </header>
-            <div className="flex gap-2">
-              <input
-                value={newStationName}
-                onChange={(e) => setNewStationName(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void addStation(); }}
-                placeholder="New station (e.g. tandoor, cold-bar)"
-                className="flex-1 rounded-lg border border-ink/15 px-3 py-2 text-xs"
-              />
-              <button onClick={() => void addStation()} className="rounded-lg bg-ink px-3.5 py-2 text-xs font-bold text-white">Add</button>
-            </div>
-            {stationError && <p role="alert" className="mt-2 rounded-lg bg-orange-50 p-2.5 text-xs text-coral">{stationError}</p>}
-            <div className="mt-4 max-h-60 space-y-2 overflow-y-auto">
-              {stationsList.map((st) => (
-                <div key={st} className="flex items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2">
-                  {renamingStation?.oldName === st ? (
-                    <div className="flex flex-1 items-center gap-2">
-                      <input
-                        value={renamingStation.newName}
-                        onChange={(e) => setRenamingStation({ ...renamingStation, newName: e.target.value })}
-                        onKeyDown={(e) => { if (e.key === "Enter") void saveRenameStation(); }}
-                        className="flex-1 rounded-md border border-ink/20 px-2 py-1 text-xs"
-                        autoFocus
-                      />
-                      <button onClick={() => void saveRenameStation()} className="rounded-md bg-moss px-2.5 py-1 text-[10px] font-bold text-white">Save</button>
-                      <button onClick={() => setRenamingStation(null)} className="rounded-md border border-ink/15 px-2 py-1 text-[10px] font-bold">Cancel</button>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="text-xs font-semibold capitalize">{st}</span>
-                      <div className="flex items-center gap-1.5">
-                        <button onClick={() => setRenamingStation({ oldName: st, newName: st })} className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold hover:bg-paper">Rename</button>
-                        <button
-                          onClick={() => void deleteStation(st)}
-                          disabled={stationsList.length <= 1}
-                          className="rounded-md border border-ink/10 px-2 py-1 text-[10px] font-bold text-coral hover:bg-orange-50 disabled:opacity-30"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-            <p className="mb-0 mt-3 text-[10px] text-ink/50">Renaming or removing a station automatically updates menu items assigned to it.</p>
-          </section>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function OrderList({
-  orders,
-  progress,
-  onRefresh,
-  assignedFloors = [],
-  assignedTableIds = [],
-}: {
-  orders: Order[];
-  progress: (id: string) => void;
-  onRefresh?: () => void;
-  assignedFloors?: string[];
-  assignedTableIds?: string[];
-}) {
-  const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
-  const hasOwnAssignments = assignedFloors.length > 0 || assignedTableIds.length > 0;
-  const [showAllTables, setShowAllTables] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
-  const visible = orders.filter((o) => {
-    const statusOk =
+      function OrderList({
+        orders,
+        progress,
+        onRefresh,
+        assignedFloors = [],
+        assignedTableIds = [],
+            }: {
+        orders: Order[];
+              progress: (id: string) => void;
+              onRefresh?: () => void;
+      assignedFloors?: string[];
+      assignedTableIds?: string[];
+            }) {
+                const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
+                const hasOwnAssignments = assignedFloors.length > 0 || assignedTableIds.length > 0;
+      const [showAllTables, setShowAllTables] = useState(false);
+      const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+                const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
+                const visible = orders.filter((o) => {
+                  const statusOk =
       filter === "active" ? o.status !== "Served" : filter === "completed" ? o.status === "Served" : true;
-    if (!statusOk) return false;
-    if (!hasOwnAssignments || showAllTables) return true;
-    return (
+      if (!statusOk) return false;
+      if (!hasOwnAssignments || showAllTables) return true;
+      return (
       (o.tableApiId && assignedTableIds.includes(o.tableApiId)) ||
-      (o.tableFloor && assignedFloors.some((f) => f.toLowerCase() === o.tableFloor!.toLowerCase()))
-    );
-  });
-  const orderPagination = usePagination(visible, 10);
-  return (
-    <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/5 p-4">
-        <div className="flex gap-2">
-          <button
-            onClick={() => setFilter("all")}
-            className={`rounded-md px-3 py-2 text-xs font-bold ${filter === "all" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
-          >
-            All <span className="ml-1 text-citrus">{orders.length}</span>
-          </button>
-          <button
-            onClick={() => setFilter("active")}
-            className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "active" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
-          >
-            Active
-          </button>
-          <button
-            onClick={() => setFilter("completed")}
-            className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "completed" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
-          >
-            Completed
-          </button>
-          {hasOwnAssignments && (
+                    (o.tableFloor && assignedFloors.some((f) => f.toLowerCase() === o.tableFloor!.toLowerCase()))
+      );
+                });
+      const orderPagination = usePagination(visible, 10);
+      return (
+      <section className="overflow-hidden rounded-xl border border-ink/5 bg-white shadow-panel">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/5 p-4">
+          <div className="flex gap-2">
             <button
-              onClick={() => setShowAllTables((v) => !v)}
-              className={`rounded-md border px-3 py-2 text-xs font-bold ${!showAllTables
+              onClick={() => setFilter("all")}
+              className={`rounded-md px-3 py-2 text-xs font-bold ${filter === "all" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+            >
+              All <span className="ml-1 text-citrus">{orders.length}</span>
+            </button>
+            <button
+              onClick={() => setFilter("active")}
+              className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "active" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+            >
+              Active
+            </button>
+            <button
+              onClick={() => setFilter("completed")}
+              className={`rounded-md px-3 py-2 text-xs font-semibold ${filter === "completed" ? "bg-ink text-white" : "text-ink/55 hover:bg-paper"}`}
+            >
+              Completed
+            </button>
+            {hasOwnAssignments && (
+              <button
+                onClick={() => setShowAllTables((v) => !v)}
+                className={`rounded-md border px-3 py-2 text-xs font-bold ${!showAllTables
                   ? "border-moss bg-leaf text-moss"
                   : "border-ink/15 text-ink/65 hover:bg-paper"
-                }`}
+                  }`}
+              >
+                {showAllTables ? "My tables" : "My tables · Show all"}
+              </button>
+            )}
+          </div>
+          {onRefresh && (
+            <button
+              onClick={onRefresh}
+              className="flex items-center gap-2 rounded-md border border-ink/10 px-3 py-2 text-xs font-semibold hover:bg-paper"
             >
-              {showAllTables ? "My tables" : "My tables · Show all"}
+              Refresh
             </button>
           )}
         </div>
-        {onRefresh && (
-          <button
-            onClick={onRefresh}
-            className="flex items-center gap-2 rounded-md border border-ink/10 px-3 py-2 text-xs font-semibold hover:bg-paper"
-          >
-            Refresh
-          </button>
-        )}
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[700px] text-left text-xs">
-          <thead className="bg-paper text-[9px] uppercase tracking-wider text-ink/45">
-            <tr>
-              {[
-                "Order",
-                "Table / guest",
-                "Items",
-                "Amount",
-                "Status",
-                "Time",
-                "",
-              ].map((item) => (
-                <th key={item} className="px-4 py-3 font-bold">
-                  {item}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-ink/5">
-            {orderPagination.pagedItems.map((order) => (
-              <tr
-                key={order.id}
-                onClick={() => setSelectedOrderId(order.id)}
-                className="cursor-pointer transition hover:bg-paper/70"
-              >
-                <td className="px-4 py-4 font-bold">{order.id}</td>
-                <td className="px-4 py-4 font-semibold">
-                  {order.table}
-                  <small className="mt-1 block font-normal text-ink/45">
-                    QR table guest
-                  </small>
-                </td>
-                <td className="px-4 py-4 text-ink/60">{order.items}</td>
-                <td className="px-4 py-4 font-bold">{inr(order.amount)}</td>
-                <td className="px-4 py-4">
-                  <span className="rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold text-moss">
-                    {order.status}
-                  </span>
-                </td>
-                <td className="px-4 py-4 text-ink/55">{formatElapsedMinutes(order.minutes)}</td>
-                <td className="px-4 py-4">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedOrderId(order.id);
-                    }}
-                    aria-label={`View ${order.id} details`}
-                    className="rounded-md p-1 hover:bg-paper"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[700px] text-left text-xs">
+            <thead className="bg-paper text-[9px] uppercase tracking-wider text-ink/45">
+              <tr>
+                {[
+                  "Order",
+                  "Table / guest",
+                  "Items",
+                  "Amount",
+                  "Status",
+                  "Time",
+                  "",
+                ].map((item) => (
+                  <th key={item} className="px-4 py-3 font-bold">
+                    {item}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <PaginationBar
-        page={orderPagination.page}
-        totalPages={orderPagination.totalPages}
-        totalItems={orderPagination.totalItems}
-        pageSize={orderPagination.pageSize}
-        onPageChange={orderPagination.setPage}
-        onPageSizeChange={orderPagination.setPageSize}
-      />
-      {selectedOrder && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
-          <section className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
-            <header className="flex items-start justify-between gap-3 border-b border-ink/10 pb-3">
-              <div>
-                <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">ORDER DETAILS</p>
-                <h2 className="m-0 font-display text-xl font-extrabold">{selectedOrder.id}</h2>
-                <p className="mb-0 mt-0.5 text-xs text-ink/55">
-                  {selectedOrder.table} · {selectedOrder.station || "hot-line"} · {formatElapsedMinutes(selectedOrder.minutes)} ago
-                </p>
-              </div>
-              <button onClick={() => setSelectedOrderId(null)} aria-label="Close"><X size={18} /></button>
-            </header>
-
-            <div className="my-4 space-y-2.5">
-              {selectedOrder.rawItems && selectedOrder.rawItems.length > 0 ? (
-                selectedOrder.rawItems.map((item, idx) => (
-                  <div key={idx} className="rounded-lg bg-paper p-3 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <b>{item.quantity}× {item.name}</b>
-                      <b>{inr(item.quantity * Number(item.unitPrice || 0))}</b>
-                    </div>
-                    {item.options && item.options.length > 0 && (
-                      <p className="mb-0 mt-1 text-[10px] text-ink/60">
-                        {item.options.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${inr(o.priceDelta)})` : ""}`).join(", ")}
-                      </p>
-                    )}
-                    {item.notes && (
-                      <p className="mb-0 mt-1 text-[10px] italic text-ink/55">Note: {item.notes}</p>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <p className="rounded-lg bg-paper p-3 text-xs text-ink/65">{selectedOrder.items}</p>
-              )}
-            </div>
-
-            <div className="space-y-1.5 border-t border-ink/10 pt-3 text-xs">
-              {selectedOrder.subtotal !== undefined && (
-                <div className="flex justify-between text-ink/60"><span>Subtotal</span><span>{inr(selectedOrder.subtotal)}</span></div>
-              )}
-              {Boolean(selectedOrder.tax) && (
-                <div className="flex justify-between text-ink/60"><span>Tax</span><span>{inr(selectedOrder.tax || 0)}</span></div>
-              )}
-              {Boolean(selectedOrder.tip) && (
-                <div className="flex justify-between text-ink/60"><span>Tip</span><span>{inr(selectedOrder.tip || 0)}</span></div>
-              )}
-              <div className="flex justify-between pt-1 text-sm font-extrabold">
-                <span>Total</span>
-                <span>{inr(selectedOrder.amount)}</span>
-              </div>
-              {selectedOrder.paymentStatus && (
-                <p className="mb-0 pt-1 text-[10px] text-ink/55">
-                  Payment: <b className="uppercase">{selectedOrder.paymentStatus}</b>
-                  {selectedOrder.paymentMethod ? ` (${selectedOrder.paymentMethod})` : ""}
-                </p>
-              )}
-            </div>
-
-            <footer className="mt-5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const win = window.open("", "_blank", "width=380,height=600");
-                  if (!win) return;
-                  const linesHtml = (selectedOrder.rawItems || [])
-                    .map(
-                      (i) =>
-                        `<div style="margin:6px 0;"><b>${i.quantity}x ${i.name}</b>${i.options?.length ? `<div style="font-size:11px;color:#555;">${i.options.map((o) => o.name).join(", ")}</div>` : ""
-                        }${i.notes ? `<div style="font-size:11px;font-style:italic;">Note: ${i.notes}</div>` : ""}</div>`,
-                    )
-                    .join("");
-                  win.document.write(
-                    `<html><body style="font-family:monospace;padding:16px;"><h3 style="margin:0;">KOT · ${selectedOrder.id}</h3><p style="margin:4px 0;">${selectedOrder.table} · ${selectedOrder.station || "hot-line"}</p><p style="margin:4px 0;font-size:11px;">${new Date().toLocaleString()}</p><hr/>${linesHtml || `<p>${selectedOrder.items}</p>`}<hr/><p><b>Total: ${inr(selectedOrder.amount)}</b></p></body></html>`,
-                  );
-                  win.document.close();
-                  win.print();
-                }}
-                className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold hover:bg-paper"
-              >
-                Print KOT
-              </button>
-              {selectedOrder.status !== "Served" && (
-                <button
-                  onClick={() => progress(selectedOrder.id)}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+            </thead>
+            <tbody className="divide-y divide-ink/5">
+              {orderPagination.pagedItems.map((order) => (
+                <tr
+                  key={order.id}
+                  onClick={() => setSelectedOrderId(order.id)}
+                  className="cursor-pointer transition hover:bg-paper/70"
                 >
-                  <Check size={14} />
-                  {selectedOrder.status === "Ready"
-                    ? "Mark served"
-                    : selectedOrder.status === "Preparing"
-                      ? "Mark ready"
-                      : "Start preparing"}
-                </button>
-              )}
-              <button
-                onClick={() => setSelectedOrderId(null)}
-                className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold"
-              >
-                Close
-              </button>
-            </footer>
-          </section>
+                  <td className="px-4 py-4 font-bold">{order.id}</td>
+                  <td className="px-4 py-4 font-semibold">
+                    {order.table}
+                    <small className="mt-1 block font-normal text-ink/45">
+                      QR table guest
+                    </small>
+                  </td>
+                  <td className="px-4 py-4 text-ink/60">{order.items}</td>
+                  <td className="px-4 py-4 font-bold">{inr(order.amount)}</td>
+                  <td className="px-4 py-4">
+                    <span className="rounded-full bg-leaf px-2.5 py-1 text-[9px] font-bold text-moss">
+                      {order.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-4 text-ink/55">{formatElapsedMinutes(order.minutes)}</td>
+                  <td className="px-4 py-4">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOrderId(order.id);
+                      }}
+                      aria-label={`View ${order.id} details`}
+                      className="rounded-md p-1 hover:bg-paper"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
-    </section>
-  );
-}
+        <PaginationBar
+          page={orderPagination.page}
+          totalPages={orderPagination.totalPages}
+          totalItems={orderPagination.totalItems}
+          pageSize={orderPagination.pageSize}
+          onPageChange={orderPagination.setPage}
+          onPageSizeChange={orderPagination.setPageSize}
+        />
+        {selectedOrder && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 p-4">
+            <section className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+              <header className="flex items-start justify-between gap-3 border-b border-ink/10 pb-3">
+                <div>
+                  <p className="mb-1 text-[9px] font-bold tracking-[.15em] text-moss">ORDER DETAILS</p>
+                  <h2 className="m-0 font-display text-xl font-extrabold">{selectedOrder.id}</h2>
+                  <p className="mb-0 mt-0.5 text-xs text-ink/55">
+                    {selectedOrder.table} · {selectedOrder.station || "hot-line"} · {formatElapsedMinutes(selectedOrder.minutes)} ago
+                  </p>
+                </div>
+                <button onClick={() => setSelectedOrderId(null)} aria-label="Close"><X size={18} /></button>
+              </header>
 
-function MenuManager() {
-  return <MenuManagement />;
-}
+              <div className="my-4 space-y-2.5">
+                {selectedOrder.rawItems && selectedOrder.rawItems.length > 0 ? (
+                  selectedOrder.rawItems.map((item, idx) => (
+                    <div key={idx} className="rounded-lg bg-paper p-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <b>{item.quantity}× {item.name}</b>
+                        <b>{inr(item.quantity * Number(item.unitPrice || 0))}</b>
+                      </div>
+                      {item.options && item.options.length > 0 && (
+                        <p className="mb-0 mt-1 text-[10px] text-ink/60">
+                          {item.options.map((o) => `${o.name}${o.priceDelta > 0 ? ` (+${inr(o.priceDelta)})` : ""}`).join(", ")}
+                        </p>
+                      )}
+                      {item.notes && (
+                        <p className="mb-0 mt-1 text-[10px] italic text-ink/55">Note: {item.notes}</p>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p className="rounded-lg bg-paper p-3 text-xs text-ink/65">{selectedOrder.items}</p>
+                )}
+              </div>
 
-function Billing() {
-  return <HotelBilling />;
-}
+              <div className="space-y-1.5 border-t border-ink/10 pt-3 text-xs">
+                {selectedOrder.subtotal !== undefined && (
+                  <div className="flex justify-between text-ink/60"><span>Subtotal</span><span>{inr(selectedOrder.subtotal)}</span></div>
+                )}
+                {Boolean(selectedOrder.tax) && (
+                  <div className="flex justify-between text-ink/60"><span>Tax</span><span>{inr(selectedOrder.tax || 0)}</span></div>
+                )}
+                {Boolean(selectedOrder.tip) && (
+                  <div className="flex justify-between text-ink/60"><span>Tip</span><span>{inr(selectedOrder.tip || 0)}</span></div>
+                )}
+                <div className="flex justify-between pt-1 text-sm font-extrabold">
+                  <span>Total</span>
+                  <span>{inr(selectedOrder.amount)}</span>
+                </div>
+                {selectedOrder.paymentStatus && (
+                  <p className="mb-0 pt-1 text-[10px] text-ink/55">
+                    Payment: <b className="uppercase">{selectedOrder.paymentStatus}</b>
+                    {selectedOrder.paymentMethod ? ` (${selectedOrder.paymentMethod})` : ""}
+                  </p>
+                )}
+              </div>
 
-function WorkspaceLogin({
-  onSuccess,
-  notify,
-}: {
-  onSuccess: () => void;
-  notify: (message: string) => void;
-}) {
-  const { setLanguage } = useLanguage();
-  const [role, setRole] = useState("Restaurant admin");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [workspaceSlug, setWorkspaceSlug] = useState(
-    () => localStorage.getItem("websone-last-workspace") || "",
-  );
-  const [savedWorkspaces] = useState<string[]>(() => {
-    try {
-      return JSON.parse(
-        localStorage.getItem("websone-workspaces") || "[]",
+              <footer className="mt-5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const win = window.open("", "_blank", "width=380,height=600");
+                    if (!win) return;
+                    const linesHtml = (selectedOrder.rawItems || [])
+                      .map(
+                        (i) =>
+                          `<div style="margin:6px 0;"><b>${i.quantity}x ${i.name}</b>${i.options?.length ? `<div style="font-size:11px;color:#555;">${i.options.map((o) => o.name).join(", ")}</div>` : ""
+                          }${i.notes ? `<div style="font-size:11px;font-style:italic;">Note: ${i.notes}</div>` : ""}</div>`,
+                      )
+                      .join("");
+                    win.document.write(
+                      `<html><body style="font-family:monospace;padding:16px;"><h3 style="margin:0;">KOT · ${selectedOrder.id}</h3><p style="margin:4px 0;">${selectedOrder.table} · ${selectedOrder.station || "hot-line"}</p><p style="margin:4px 0;font-size:11px;">${new Date().toLocaleString()}</p><hr/>${linesHtml || `<p>${selectedOrder.items}</p>`}<hr/><p><b>Total: ${inr(selectedOrder.amount)}</b></p></body></html>`,
+                    );
+                    win.document.close();
+                    win.print();
+                  }}
+                  className="rounded-lg border border-ink/15 px-3.5 py-2.5 text-xs font-bold hover:bg-paper"
+                >
+                  Print KOT
+                </button>
+                {selectedOrder.status !== "Served" && (
+                  <button
+                    onClick={() => progress(selectedOrder.id)}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-ink py-2.5 text-xs font-bold text-white"
+                  >
+                    <Check size={14} />
+                    {selectedOrder.status === "Ready"
+                      ? "Mark served"
+                      : selectedOrder.status === "Preparing"
+                        ? "Mark ready"
+                        : "Start preparing"}
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectedOrderId(null)}
+                  className="rounded-lg border border-ink/15 px-4 py-2.5 text-xs font-bold"
+                >
+                  Close
+                </button>
+              </footer>
+            </section>
+          </div>
+        )}
+      </section>
+      );
+              }
+
+      function MenuManager() {
+                return <MenuManagement />;
+              }
+
+      function Billing() {
+                return <HotelBilling />;
+              }
+
+      function WorkspaceLogin({
+        onSuccess,
+        notify,
+              }: {
+        onSuccess: () => void;
+                notify: (message: string) => void;
+              }) {
+                const {setLanguage} = useLanguage();
+      const [role, setRole] = useState("Restaurant admin");
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState("");
+      const [workspaceSlug, setWorkspaceSlug] = useState(
+                  () => localStorage.getItem("websone-last-workspace") || "",
+      );
+      const [savedWorkspaces] = useState<string[]>(() => {
+                  try {
+                    return JSON.parse(
+      localStorage.getItem("websone-workspaces") || "[]",
       ) as string[];
-    } catch {
-      return [];
-    }
-  });
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const submit = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const body = {
+                  } catch {
+                    return [];
+                  }
+                });
+      const [email, setEmail] = useState("");
+      const [password, setPassword] = useState("");
+                const submit = async () => {
+        setBusy(true);
+      setError("");
+      try {
+                    const body = {
         workspaceSlug,
         email,
         password,
         role: role === "Restaurant admin" ? "admin" : "staff",
-      };
+                    };
       const result = await apiRequest<{
-        user: { id?: string; role?: string; preferredLanguage?: "en" | "hi" | "kn" };
-        restaurant: { slug: string };
-      }>("/auth/login", body);
+                      user: {id ?: string; role?: string; preferredLanguage?: "en" | "hi" | "kn" };
+      restaurant: {slug: string };
+                    }>("/auth/login", body);
       setLanguage(result.user.preferredLanguage || "en");
       if (result.user.role) localStorage.setItem("websone-role", result.user.role);
       if (result.user.id) localStorage.setItem("websone-user-id", result.user.id);
       localStorage.setItem("websone-last-workspace", result.restaurant.slug);
       localStorage.setItem(
-        "websone-workspaces",
-        JSON.stringify([
-          ...new Set([...savedWorkspaces, result.restaurant.slug]),
-        ]),
+      "websone-workspaces",
+      JSON.stringify([
+      ...new Set([...savedWorkspaces, result.restaurant.slug]),
+      ]),
       );
       notify("Signed in to your workspace");
       onSuccess();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Unable to reach the restaurant server.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="grid min-h-screen place-items-center bg-paper p-4">
-      <section className="relative grid max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl md:grid-cols-2">
-        <div className="hidden flex-col justify-between bg-ink p-8 text-white md:flex">
-          <div>
-            <div className="text-xs font-bold tracking-[.18em] text-citrus">
-              SURAJ LABS
+                  } catch (requestError) {
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Unable to reach the restaurant server.",
+        );
+                  } finally {
+        setBusy(false);
+                  }
+                };
+      return (
+      <div className="grid min-h-screen place-items-center bg-paper p-4">
+        <section className="relative grid max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl md:grid-cols-2">
+          <div className="hidden flex-col justify-between bg-ink p-8 text-white md:flex">
+            <div>
+              <div className="text-xs font-bold tracking-[.18em] text-citrus">
+                SURAJ LABS
+              </div>
+              <h2 className="mt-16 font-display text-4xl font-extrabold leading-tight">
+                Your whole restaurant, in sync.
+              </h2>
+              <p className="text-sm leading-6 text-white/65">
+                Floor, kitchen and guests. All working from the same table.
+              </p>
             </div>
-            <h2 className="mt-16 font-display text-4xl font-extrabold leading-tight">
-              Your whole restaurant, in sync.
-            </h2>
-            <p className="text-sm leading-6 text-white/65">
-              Floor, kitchen and guests. All working from the same table.
+            <div className="grid grid-cols-4 gap-2">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <span
+                  key={n}
+                  className={`grid aspect-square place-items-center rounded-lg text-xs ${n === 3 ? "bg-coral text-white" : n % 2 ? "bg-moss text-white" : "bg-white/10"}`}
+                >
+                  {String(n).padStart(2, "0")}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="p-7 sm:p-9">
+            <p className="text-[10px] font-bold tracking-[.15em] text-moss">
+              HOTEL WORKSPACE
             </p>
-          </div>
-          <div className="grid grid-cols-4 gap-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <span
-                key={n}
-                className={`grid aspect-square place-items-center rounded-lg text-xs ${n === 3 ? "bg-coral text-white" : n % 2 ? "bg-moss text-white" : "bg-white/10"}`}
-              >
-                {String(n).padStart(2, "0")}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="p-7 sm:p-9">
-          <p className="text-[10px] font-bold tracking-[.15em] text-moss">
-            HOTEL WORKSPACE
-          </p>
-          <h2 className="mb-1 mt-2 font-display text-2xl font-extrabold">
-            Welcome back
-          </h2>
-          <p className="mb-5 text-xs text-ink/55">
-            Sign in to your restaurant workspace.
-          </p>
-          <>
+            <h2 className="mb-1 mt-2 font-display text-2xl font-extrabold">
+              Welcome back
+            </h2>
+            <p className="mb-5 text-xs text-ink/55">
+              Sign in to your restaurant workspace.
+            </p>
+            <>
+              <label className="mb-3 block text-[10px] font-bold">
+                Workspace
+                <input
+                  list="saved-workspaces"
+                  value={workspaceSlug}
+                  onChange={(event) =>
+                    setWorkspaceSlug(
+                      event.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9-]/g, "-"),
+                    )
+                  }
+                  placeholder="Select or enter workspace slug"
+                  className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
+                />
+                <datalist id="saved-workspaces">
+                  {savedWorkspaces.map((slug) => (
+                    <option key={slug} value={slug} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="mb-3 block text-[10px] font-bold">
+                Your role
+                <select
+                  value={role}
+                  onChange={(event) => setRole(event.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs font-medium"
+                >
+                  <option>Restaurant admin</option>
+                  <option>Staff member</option>
+                </select>
+              </label>
+            </>
             <label className="mb-3 block text-[10px] font-bold">
-              Workspace
+              Email address
               <input
-                list="saved-workspaces"
-                value={workspaceSlug}
-                onChange={(event) =>
-                  setWorkspaceSlug(
-                    event.target.value
-                      .toLowerCase()
-                      .replace(/[^a-z0-9-]/g, "-"),
-                  )
-                }
-                placeholder="Select or enter workspace slug"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                type="email"
+                autoComplete="username"
+                placeholder="you@restaurant.com"
                 className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
               />
-              <datalist id="saved-workspaces">
-                {savedWorkspaces.map((slug) => (
-                  <option key={slug} value={slug} />
-                ))}
-              </datalist>
             </label>
-            <label className="mb-3 block text-[10px] font-bold">
-              Your role
-              <select
-                value={role}
-                onChange={(event) => setRole(event.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-ink/15 bg-white p-3 text-xs font-medium"
+            <label className="mb-4 block text-[10px] font-bold">
+              Password
+              <PasswordInput
+                value={password}
+                onChange={setPassword}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+              />
+            </label>
+            {error && (
+              <p
+                role="alert"
+                className="mb-3 rounded-lg bg-orange-50 p-3 text-xs text-coral"
               >
-                <option>Restaurant admin</option>
-                <option>Staff member</option>
-              </select>
-            </label>
-          </>
-          <label className="mb-3 block text-[10px] font-bold">
-            Email address
-            <input
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              type="email"
-              autoComplete="username"
-              placeholder="you@restaurant.com"
-              className="mt-1.5 w-full rounded-lg border border-ink/15 p-3 text-xs font-normal"
-            />
-          </label>
-          <label className="mb-4 block text-[10px] font-bold">
-            Password
-            <PasswordInput
-              value={password}
-              onChange={setPassword}
-              autoComplete="current-password"
-              placeholder="Enter your password"
-            />
-          </label>
-          {error && (
-            <p
-              role="alert"
-              className="mb-3 rounded-lg bg-orange-50 p-3 text-xs text-coral"
+                {error}
+              </p>
+            )}
+            <button
+              disabled={busy}
+              onClick={submit}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white disabled:opacity-60"
             >
-              {error}
+              {busy ? "Please wait…" : "Continue to workspace"}{" "}
+              {!busy && <ArrowRight size={15} />}
+            </button>
+            <p className="mt-5 text-center text-[10px] leading-4 text-ink/50">
+              Access is restricted to workspaces provisioned by your Platform Admin.
             </p>
-          )}
-          <button
-            disabled={busy}
-            onClick={submit}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-xs font-bold text-white disabled:opacity-60"
-          >
-            {busy ? "Please wait…" : "Continue to workspace"}{" "}
-            {!busy && <ArrowRight size={15} />}
-          </button>
-          <p className="mt-5 text-center text-[10px] leading-4 text-ink/50">
-            Access is restricted to workspaces provisioned by your Platform Admin.
-          </p>
-        </div>
-      </section>
-    </div>
-  );
-}
+          </div>
+        </section>
+      </div>
+      );
+              }
 
-function nextStatus(status: OrderStatus): OrderStatus {
-  return status === "New"
-    ? "Preparing"
-    : status === "Preparing"
+      function nextStatus(status: OrderStatus): OrderStatus {
+                return status === "New"
+      ? "Preparing"
+      : status === "Preparing"
       ? "Ready"
       : status === "Ready"
-        ? "Served"
-        : "Served";
-}
+      ? "Served"
+      : "Served";
+              }
 
-function WifiSettingsCard({ notify }: { notify: (text: string) => void }) {
-  const [ssid, setSsid] = useState("");
-  const [password, setPassword] = useState("");
-  const [saving, setSaving] = useState(false);
+      function WifiSettingsCard({notify}: {notify: (text: string) => void }) {
+                const [ssid, setSsid] = useState("");
+      const [password, setPassword] = useState("");
+      const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    apiFetch<{ settings: { wifiSsid: string; wifiPassword: string } }>("/hotel/settings")
-      .then((res) => {
-        setSsid(res.settings.wifiSsid || "");
-        setPassword(res.settings.wifiPassword || "");
-      })
-      .catch(() => {});
-  }, []);
+                useEffect(() => {
+        apiFetch<{ settings: { wifiSsid: string; wifiPassword: string } }>("/hotel/settings")
+          .then((res) => {
+            setSsid(res.settings.wifiSsid || "");
+            setPassword(res.settings.wifiPassword || "");
+          })
+          .catch(() => { });
+                }, []);
 
-  const saveWifi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await apiFetch("/hotel/settings", {
-        method: "PATCH",
-        body: { wifiSsid: ssid.trim(), wifiPassword: password.trim() },
-      });
+                const saveWifi = async (e: React.FormEvent) => {
+        e.preventDefault();
+      setSaving(true);
+      try {
+        await apiFetch("/hotel/settings", {
+          method: "PATCH",
+          body: { wifiSsid: ssid.trim(), wifiPassword: password.trim() },
+        });
       notify("Guest Wi-Fi details saved");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Could not save Wi-Fi settings");
-    } finally {
-      setSaving(false);
-    }
-  };
+                  } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not save Wi-Fi settings");
+                  } finally {
+        setSaving(false);
+                  }
+                };
 
-  return (
-    <form onSubmit={(e) => void saveWifi(e)} className="mt-4 space-y-2.5 border-t border-ink/10 pt-4">
-      <b className="block text-xs">Guest Wi-Fi setup (shown on table QR menu)</b>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <input
-          value={ssid}
-          onChange={(e) => setSsid(e.target.value)}
-          placeholder="Wi-Fi network name (SSID)"
-          className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
-        />
-        <input
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Wi-Fi password"
-          className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
-        />
-      </div>
-      <button
-        type="submit"
-        disabled={saving}
-        className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-      >
-        {saving ? "Saving…" : "Save Wi-Fi"}
-      </button>
-    </form>
-  );
-}
+      return (
+      <form onSubmit={(e) => void saveWifi(e)} className="mt-4 space-y-2.5 border-t border-ink/10 pt-4">
+        <b className="block text-xs">Guest Wi-Fi setup (shown on table QR menu)</b>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input
+            value={ssid}
+            onChange={(e) => setSsid(e.target.value)}
+            placeholder="Wi-Fi network name (SSID)"
+            className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
+          />
+          <input
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Wi-Fi password"
+            className="rounded-lg border border-ink/15 px-3 py-2 text-xs"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded-lg bg-ink px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save Wi-Fi"}
+        </button>
+      </form>
+      );
+              }

@@ -292,7 +292,11 @@ export default function WaitlistPanel({ notify }: { notify: (msg: string) => voi
       </div>
 
       {loading ? (
-        <p className="py-3 text-center text-xs text-ink/45">Loading waitlist…</p>
+        <div className="space-y-2 py-2">
+          {[1, 2, 3].map((i) => (
+            <span key={i} className="skeleton block h-10 w-full rounded-lg" />
+          ))}
+        </div>
       ) : (
         <>
           <div className="divide-y divide-ink/5">

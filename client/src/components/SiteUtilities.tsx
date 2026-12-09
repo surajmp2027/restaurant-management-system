@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { motion, useScroll, useSpring } from 'motion/react';
 import { ArrowUp, Check, ChevronDown, Copy, Cookie, MessageCircle, Phone, Mail, SlidersHorizontal, X } from 'lucide-react';
 import { getConsentState, revokeOptionalConsent, saveConsentState } from '../lib/consent';
 
@@ -11,39 +12,16 @@ export function Reveal({
   delayMs?: number;
   className?: string;
 }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.02, rootMargin: '0px 0px 40px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
   return (
-    <div
-      ref={ref}
-      style={{ transitionDelay: `${delayMs}ms` }}
-      className={`transition-all duration-500 ease-out will-change-transform ${
-        visible ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'
-      } ${className}`}
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.1 }}
+      transition={{ duration: 0.55, delay: delayMs / 1000, ease: [0.22, 1, 0.36, 1] }}
+      className={className}
     >
       {children}
-    </div>
+    </motion.div>
   );
 }
 
@@ -60,36 +38,44 @@ export function SkipToContentLink({ targetId = 'main-content' }: { targetId?: st
 
 export function PageLoader({ label = 'Loading…' }: { label?: string }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-paper p-6">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <span className="h-8 w-8 animate-spin rounded-full border-2 border-moss/25 border-t-moss" />
-        <p className="m-0 text-xs font-semibold text-ink/65">{label}</p>
+    <main className="min-h-screen bg-paper p-5 sm:p-8">
+      <div className="mx-auto max-w-6xl space-y-5">
+        <div className="flex items-center justify-between rounded-xl border border-ink/10 bg-white p-4">
+          <div className="flex items-center gap-3">
+            <span className="skeleton h-9 w-9 rounded-xl" />
+            <div className="space-y-1.5">
+              <span className="skeleton block h-3.5 w-32 rounded" />
+              <span className="skeleton block h-2.5 w-20 rounded" />
+            </div>
+          </div>
+          <span className="rounded-full bg-leaf px-3 py-1 text-[11px] font-bold text-moss">{label}</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="space-y-2.5 rounded-xl border border-ink/10 bg-white p-4">
+              <span className="skeleton block h-3 w-24 rounded" />
+              <span className="skeleton block h-7 w-20 rounded" />
+              <span className="skeleton block h-2.5 w-32 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3 rounded-xl border border-ink/10 bg-white p-5">
+          {[1, 2, 3, 4].map((i) => (
+            <span key={i} className="skeleton block h-11 w-full rounded-lg" />
+          ))}
+        </div>
       </div>
     </main>
   );
 }
 
 export function ScrollProgressBar({ colorClass = 'bg-[#285d50]' }: { colorClass?: string }) {
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    const update = () => {
-      const doc = document.documentElement;
-      const total = doc.scrollHeight - doc.clientHeight;
-      setProgress(total > 0 ? Math.min(100, Math.max(0, (window.scrollY / total) * 100)) : 0);
-    };
-    update();
-    window.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('resize', update, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-    };
-  }, []);
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
 
   return (
     <div aria-hidden="true" className="no-print pointer-events-none fixed left-0 right-0 top-0 z-50 h-0.5 bg-transparent">
-      <div className={`h-full transition-[width] duration-100 ${colorClass}`} style={{ width: `${progress}%` }} />
+      <motion.div className={`h-full origin-left ${colorClass}`} style={{ scaleX }} />
     </div>
   );
 }

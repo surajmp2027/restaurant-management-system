@@ -137,7 +137,15 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
     }
   };
 
-  if (loading) return <p className="rounded-xl bg-white p-8 text-center text-xs text-ink/50">Loading website settings…</p>;
+  if (loading) return (
+    <div className="space-y-4 rounded-xl border border-ink/10 bg-white p-6">
+      <span className="skeleton block h-6 w-48 rounded" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[1, 2, 3, 4].map((i) => <span key={i} className="skeleton block h-12 rounded-lg" />)}
+      </div>
+      <span className="skeleton block h-40 w-full rounded-xl" />
+    </div>
+  );
   if (!config) return <p className="rounded-xl bg-orange-50 p-6 text-xs text-coral">{error || 'Website unavailable.'}</p>;
 
   const customSections = config.customSections || [];

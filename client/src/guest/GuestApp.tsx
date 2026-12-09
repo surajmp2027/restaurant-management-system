@@ -9,6 +9,8 @@ import {
   Coffee,
   CreditCard,
   KeyRound,
+  Mic,
+  MicOff,
   Moon,
   Plus,
   Search,
@@ -80,7 +82,28 @@ type GuestOrder = {
   tip?: number;
   total: number;
   createdAt?: string;
-  items?: { itemId: string; name: string; quantity: number }[];
+  items?: { itemId: string; name: string; quantity: number; price?: number }[];
+};
+type QueuedOfflineOrder = {
+  id: string;
+  items: { itemId: string; quantity: number; options: { name: string; priceDelta: number }[] }[];
+  tip: number;
+  pinToken: string;
+  promoCode?: string;
+  createdAt: string;
+};
+type SpeechRecognitionResultEvent = {
+  results: { [index: number]: { [index: number]: { transcript: string } } };
+};
+type SpeechRecognitionInstance = {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 };
 type GameSession = {
   id: string;
@@ -133,6 +156,15 @@ export default function GuestApp() {
   const [payingOnline, setPayingOnline] = useState(false);
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== "undefined" ? !navigator.onLine : false));
   const [reconnecting, setReconnecting] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineOrder[]>(() => {
+    try {
+      const raw = localStorage.getItem(`websone-offline-orders-${tableCode}`);
+      return raw ? (JSON.parse(raw) as QueuedOfflineOrder[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [listening, setListening] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
@@ -212,7 +244,10 @@ export default function GuestApp() {
     socket.on("table:help:received", () =>
       notify("Your waiter has been notified."),
     );
-    const onOnline = () => setIsOffline(false);
+    const onOnline = () => {
+      setIsOffline(false);
+      void flushOfflineQueue();
+    };
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -345,15 +380,113 @@ export default function GuestApp() {
     }
   };
 
+  const persistOfflineQueue = (next: QueuedOfflineOrder[]) => {
+    setOfflineQueue(next);
+    try {
+      if (next.length) localStorage.setItem(`websone-offline-orders-${tableCode}`, JSON.stringify(next));
+      else localStorage.removeItem(`websone-offline-orders-${tableCode}`);
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const flushOfflineQueue = async () => {
+    let current: QueuedOfflineOrder[] = [];
+    try {
+      const raw = localStorage.getItem(`websone-offline-orders-${tableCode}`);
+      current = raw ? (JSON.parse(raw) as QueuedOfflineOrder[]) : [];
+    } catch {
+      current = [];
+    }
+    if (!current.length) return;
+    const remaining: QueuedOfflineOrder[] = [];
+    let syncedCount = 0;
+    for (const queued of current) {
+      try {
+        const result = await apiFetch<{ order: GuestOrder }>(
+          "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
+          {
+            method: "POST",
+            body: {
+              items: queued.items,
+              tip: queued.tip,
+              pinToken: queued.pinToken,
+              promoCode: queued.promoCode,
+            },
+          },
+        );
+        setOrders((prev) => [result.order, ...prev]);
+        syncedCount += 1;
+      } catch (err) {
+        if (!navigator.onLine || err instanceof TypeError) {
+          remaining.push(queued);
+        }
+      }
+    }
+    persistOfflineQueue(remaining);
+    if (syncedCount > 0) {
+      notify(`Synced ${syncedCount} offline order${syncedCount > 1 ? "s" : ""} to the kitchen!`);
+    }
+  };
+
+  const startVoiceSearch = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Ctor) {
+      notify("Voice search is not supported in this browser.");
+      return;
+    }
+    try {
+      const recognition = new Ctor();
+      recognition.lang = language === "hi" ? "hi-IN" : language === "kn" ? "kn-IN" : "en-IN";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      setListening(true);
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() || "";
+        if (transcript) {
+          setMenuSearch(transcript);
+          notify(`Searching for “${transcript}”`);
+        }
+      };
+      recognition.onerror = () => setListening(false);
+      recognition.onend = () => setListening(false);
+      recognition.start();
+    } catch {
+      setListening(false);
+    }
+  };
+
   const submitOrder = async () => {
     if (table?.pinRequired && !pinToken) {
       setPinModalOpen(true);
       return;
     }
+    const items = cartLines
+      .filter((l) => l.quantity > 0)
+      .map((l) => ({ itemId: l.itemId, quantity: l.quantity, options: l.options }));
+    if (!items.length) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      const queued: QueuedOfflineOrder = {
+        id: `off_${Date.now()}`,
+        items,
+        tip,
+        pinToken,
+        promoCode: promoCode.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      persistOfflineQueue([...offlineQueue, queued]);
+      setCartLines([]);
+      setConfirmOrder(false);
+      setPromoCode("");
+      setTip(0);
+      notify("No signal — order saved offline and will auto-send when online.");
+      return;
+    }
     try {
-      const items = cartLines
-        .filter((l) => l.quantity > 0)
-        .map((l) => ({ itemId: l.itemId, quantity: l.quantity, options: l.options }));
       const result = await apiFetch<{ order: GuestOrder }>(
         "/public/tables/" + encodeURIComponent(tableCode) + "/orders",
         { method: "POST", body: { items, tip, pinToken, promoCode: promoCode.trim() || undefined } },
@@ -365,6 +498,23 @@ export default function GuestApp() {
       setTip(0);
       notify(`${result.order.orderNumber} sent to the kitchen`);
     } catch (requestError) {
+      if ((typeof navigator !== "undefined" && !navigator.onLine) || requestError instanceof TypeError) {
+        const queued: QueuedOfflineOrder = {
+          id: `off_${Date.now()}`,
+          items,
+          tip,
+          pinToken,
+          promoCode: promoCode.trim() || undefined,
+          createdAt: new Date().toISOString(),
+        };
+        persistOfflineQueue([...offlineQueue, queued]);
+        setCartLines([]);
+        setConfirmOrder(false);
+        setPromoCode("");
+        setTip(0);
+        notify("Connection dropped — order queued offline and will auto-send.");
+        return;
+      }
       const msg = requestError instanceof Error ? requestError.message : "Order could not be sent.";
       if (msg.toLowerCase().includes("pin")) {
         sessionStorage.removeItem(`websone-pin-${tableCode}`);
@@ -411,10 +561,42 @@ export default function GuestApp() {
       notify(msg);
     }
   };
+  const dishShareAmount = (
+    order: GuestOrder,
+    oi: { itemId: string; name: string; quantity: number; price?: number },
+  ) => {
+    const matched = menu.find((m) => m._id === oi.itemId);
+    const unit = Number(oi.price ?? matched?.effectivePrice ?? matched?.price ?? 0);
+    if (unit > 0) return unit * oi.quantity;
+    const totalQty = Math.max(
+      1,
+      (order.items || []).reduce((s, x) => s + Number(x.quantity || 1), 0),
+    );
+    return Math.round((order.total / totalQty) * oi.quantity);
+  };
+
+  const myShareTotal = useMemo(() => {
+    if (!splitByItemIds.length) return 0;
+    let sum = 0;
+    for (const order of openOrders) {
+      if (splitByItemIds.includes(order.id)) {
+        sum += order.total;
+        continue;
+      }
+      (order.items || []).forEach((oi, idx) => {
+        const key = `${order.id}:${idx}:${oi.itemId}`;
+        if (splitByItemIds.includes(key)) {
+          sum += dishShareAmount(order, oi);
+        }
+      });
+    }
+    return Math.round(sum);
+  }, [splitByItemIds, openOrders, menu]);
+
   const payOnline = async () => {
     const selectedTotal = splitByItemIds.length
-      ? openOrders.filter((o) => splitByItemIds.includes(o.id)).reduce((s, o) => s + o.total, 0)
-      : Math.ceil((billSubtotal + taxEstimate + tipTotal) / splitCount);
+        ? myShareTotal
+        : Math.ceil((billSubtotal + taxEstimate + tipTotal) / splitCount);
     setPayingOnline(true);
     try {
       const init = await apiFetch<{ provider: string; orderId: string; amount: number; verificationToken?: string }>(
@@ -610,19 +792,19 @@ export default function GuestApp() {
             <span>{table.label}</span> <ChevronDown size={13} />
           </button>
         </header>
-      {(isOffline || reconnecting) && (
-        <div role="status" className="bg-amber-50 px-4 py-2 text-center text-[11px] font-bold text-amber-800 border-b border-amber-200">
-          {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
-        </div>
-      )}
-      {liveOccupancy && (
-        <div className="flex items-center justify-center gap-2 border-b border-ink/5 bg-leaf/50 px-4 py-1.5 text-[11px] font-bold text-moss">
-          <span className="h-2 w-2 rounded-full bg-moss" />
-          {liveOccupancy.availableTables > 0
-            ? `Live floor: ${liveOccupancy.availableTables} of ${liveOccupancy.totalTables} tables open · No wait`
-            : `Live floor: Full · ~${liveOccupancy.estimatedWaitMinutes} min avg wait`}
-        </div>
-      )}
+        {(isOffline || reconnecting) && (
+          <div role="status" className="bg-amber-50 px-4 py-2 text-center text-[11px] font-bold text-amber-800 border-b border-amber-200">
+            {isOffline ? "You are offline — showing cached menu. Reconnecting when network returns…" : "Weak connection · Reconnecting to live kitchen updates…"}
+          </div>
+        )}
+        {liveOccupancy && (
+          <div className="flex items-center justify-center gap-2 border-b border-ink/5 bg-leaf/50 px-4 py-1.5 text-[11px] font-bold text-moss">
+            <span className="h-2 w-2 rounded-full bg-moss" />
+            {liveOccupancy.availableTables > 0
+              ? `Live floor: ${liveOccupancy.availableTables} of ${liveOccupancy.totalTables} tables open · No wait`
+              : `Live floor: Full · ~${liveOccupancy.estimatedWaitMinutes} min avg wait`}
+          </div>
+        )}
         <main className="mx-auto max-w-xl">
           <button
             className="mb-6 text-xs font-bold text-moss"
@@ -640,30 +822,75 @@ export default function GuestApp() {
             Review your open orders, add a tip and split the total.
           </p>
           <section className="mt-6 rounded-xl bg-white p-5">
+            {openOrders.length > 0 && (
+              <p className="mb-2 text-[11px] font-bold text-moss">
+                Tap the exact dishes you ate to pay just your share:
+              </p>
+            )}
             {openOrders.map((order) => {
-              const checked = splitByItemIds.includes(order.id);
-              return (
-                <label
-                  key={order.id}
-                  className="flex cursor-pointer items-center justify-between border-b border-ink/5 py-3 text-xs"
-                >
-                  <span className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setSplitByItemIds((cur) =>
-                          cur.includes(order.id) ? cur.filter((id) => id !== order.id) : [...cur, order.id],
-                        )
-                      }
-                    />
-                    <span>
-                      <b className="block">{order.orderNumber}</b>
-                      <small className="mt-1 block text-ink/45">{order.status}</small>
+              const items = order.items || [];
+              if (!items.length) {
+                const checked = splitByItemIds.includes(order.id);
+                return (
+                  <label
+                    key={order.id}
+                    className="flex cursor-pointer items-center justify-between border-b border-ink/5 py-3 text-xs"
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSplitByItemIds((cur) =>
+                            cur.includes(order.id) ? cur.filter((id) => id !== order.id) : [...cur, order.id],
+                          )
+                        }
+                      />
+                      <span>
+                        <b className="block">{order.orderNumber}</b>
+                        <small className="mt-1 block text-ink/45">{order.status}</small>
+                      </span>
                     </span>
-                  </span>
-                  <b>{formatMoney(order.total)}</b>
-                </label>
+                    <b>{formatMoney(order.total)}</b>
+                  </label>
+                );
+              }
+              return (
+                <div key={order.id} className="border-b border-ink/5 py-3">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink/55">
+                    <b>{order.orderNumber}</b>
+                    <span>{order.status}</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {items.map((oi, idx) => {
+                      const key = `${order.id}:${idx}:${oi.itemId}`;
+                      const checked = splitByItemIds.includes(key);
+                      const amt = dishShareAmount(order, oi);
+                      return (
+                        <label
+                          key={key}
+                          className={`flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition ${checked ? "border-moss bg-leaf/50" : "border-ink/10 bg-paper/40"}`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSplitByItemIds((cur) =>
+                                  cur.includes(key) ? cur.filter((id) => id !== key) : [...cur, key],
+                                )
+                              }
+                            />
+                            <span>
+                              {oi.quantity}× {oi.name}
+                            </span>
+                          </span>
+                          <b>{formatMoney(amt)}</b>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
             <BillLine
@@ -725,7 +952,11 @@ export default function GuestApp() {
             >
               <span className="flex items-center gap-2">
                 <CreditCard size={16} />
-                {payingOnline ? "Processing UPI / Razorpay…" : "Pay online (UPI / Razorpay)"}
+                {payingOnline
+                  ? "Processing UPI / Razorpay…"
+                  : splitByItemIds.length > 0
+                    ? `Pay My Share (${formatMoney(myShareTotal)}) via UPI`
+                    : "Pay online (UPI / Razorpay)"}
               </span>
               <ChevronRight size={15} />
             </button>
@@ -733,7 +964,11 @@ export default function GuestApp() {
               onClick={() => void requestCash()}
               className="flex w-full items-center justify-between rounded-lg bg-ink p-4 text-xs font-bold text-white"
             >
-              <span>Ask staff to collect cash</span>
+              <span>
+                {splitByItemIds.length > 0
+                  ? `Pay My Share (${formatMoney(myShareTotal)}) via Cash`
+                  : "Ask staff to collect cash"}
+              </span>
               <ArrowRight size={15} />
             </button>
             <button
@@ -941,7 +1176,7 @@ export default function GuestApp() {
               const ssid = restaurant.settings.wifiSsid;
               const pass = restaurant.settings.wifiPassword;
               if (pass) {
-                void navigator.clipboard?.writeText(pass).catch(() => {});
+                void navigator.clipboard?.writeText(pass).catch(() => { });
                 notify(`Wi-Fi${ssid ? ` (${ssid})` : ""} password copied: ${pass}`);
               } else if (ssid) {
                 notify(`Wi-Fi: ${ssid} · Ask staff for password`);
@@ -1153,19 +1388,44 @@ export default function GuestApp() {
                 value={menuSearch}
                 onChange={(e) => setMenuSearch(e.target.value)}
                 placeholder="Search dishes, e.g. chai, dosa, spicy, paneer…"
-                className="w-full rounded-xl border border-ink/10 bg-white py-2.5 pl-9 pr-8 text-xs outline-none focus:border-moss"
+                className="w-full rounded-xl border border-ink/10 bg-white py-2.5 pl-9 pr-16 text-xs outline-none focus:border-moss"
               />
               {menuSearch && (
                 <button
                   type="button"
                   onClick={() => setMenuSearch("")}
                   aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/45 hover:text-ink"
+                  className="absolute right-9 top-1/2 -translate-y-1/2 text-ink/45 hover:text-ink"
                 >
                   <X size={14} />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={startVoiceSearch}
+                aria-label="Voice search"
+                title="Voice search"
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 transition ${listening ? "animate-pulse bg-coral text-white" : "text-ink/50 hover:text-moss"}`}
+              >
+                {listening ? <MicOff size={14} /> : <Mic size={14} />}
+              </button>
             </div>
+            {offlineQueue.length > 0 && (
+              <div className="mb-3 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
+                <span>
+                  {offlineQueue.length} offline order{offlineQueue.length > 1 ? "s" : ""} queued — auto-sends when signal returns
+                </span>
+                {!isOffline && (
+                  <button
+                    type="button"
+                    onClick={() => void flushOfflineQueue()}
+                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[10px] text-white"
+                  >
+                    Sync now
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mb-4 flex gap-2 overflow-x-auto">
               {["All", ...new Set(menu.map((item) => item.category))].map(
                 (value) => (

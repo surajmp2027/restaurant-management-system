@@ -14,6 +14,7 @@ export type FloorTable = {
   positionX: number;
   positionY: number;
   tablePin?: string;
+  callAt?: string;
 };
 type Draft = {
   label: string;
@@ -39,7 +40,7 @@ export default function FloorManagement({
 }: {
   tables: FloorTable[];
   onTablesChange: (updater: (current: FloorTable[]) => FloorTable[]) => void;
-  notify: (message: string) => void;
+  notify: (message: string, onUndo?: () => void) => void;
   openQrs?: () => void;
   assignedFloors?: string[];
   assignedTableIds?: string[];
@@ -159,6 +160,48 @@ export default function FloorManagement({
     );
   });
   const selected = tables.find((table) => table.apiId === selectedId) || null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [stateStartedAt, setStateStartedAt] = useState<Record<string, number>>({});
+
+  const hasUrgentTables = tables.some(
+    (tItem) => tItem.state === "Needs help" || tItem.state === "Cleaning",
+  );
+
+  useEffect(() => {
+    setStateStartedAt((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const tItem of tables) {
+        const key = tItem.apiId || String(tItem.id);
+        if (tItem.state === "Needs help" || tItem.state === "Cleaning") {
+          if (!next[key]) {
+            next[key] = tItem.callAt ? new Date(tItem.callAt).getTime() : Date.now();
+            changed = true;
+          }
+        } else if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [tables]);
+
+  useEffect(() => {
+    if (!hasUrgentTables) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasUrgentTables]);
+
+  const formatSlaTimer = (tItem: FloorTable) => {
+    const key = tItem.apiId || String(tItem.id);
+    const startMs = tItem.callAt ? new Date(tItem.callAt).getTime() : stateStartedAt[key] || nowMs;
+    const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+    const mins = Math.floor(elapsedSec / 60);
+    const secs = elapsedSec % 60;
+    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+  };
 
   useEffect(() => {
     if (!selected) return;
@@ -446,7 +489,7 @@ export default function FloorManagement({
                       left: `${table.positionX || 10 + (index % 4) * 22}%`,
                       top: `${table.positionY || 14 + Math.floor(index / 4) * 28}%`,
                     }}
-                    className={`absolute flex min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-2 px-2 text-center shadow-sm ${color(table.state)} ${selectedId === table.apiId ? "ring-2 ring-moss ring-offset-2" : ""}`}
+                    className={`absolute flex min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-2 px-2 text-center shadow-sm ${color(table.state)} ${selectedId === table.apiId ? "ring-2 ring-moss ring-offset-2" : table.state === "Needs help" ? "ring-2 ring-coral/60 animate-pulse" : table.state === "Cleaning" ? "ring-2 ring-amber-400/60 animate-pulse" : ""}`}
                     aria-label={`${table.label}, ${table.seats} seats, ${table.state}`}
                   >
                     <b className="text-[11px]">{table.label}</b>
@@ -454,8 +497,15 @@ export default function FloorManagement({
                       <Users size={10} />
                       {table.seats}
                     </span>
+                    {(table.state === "Needs help" || table.state === "Cleaning") && (
+                      <span
+                        className={`mt-0.5 rounded-full px-1.5 py-0.5 text-[8px] font-extrabold leading-none text-white ${table.state === "Needs help" ? "bg-coral" : "bg-amber-600"}`}
+                      >
+                        {formatSlaTimer(table)}
+                      </span>
+                    )}
                     {table.state === "Needs help" && (
-                      <i className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-coral" />
+                      <i className="absolute -right-1 -top-1 h-3 w-3 animate-ping rounded-full border-2 border-white bg-coral" />
                     )}
                   </button>
                 ))}
@@ -564,7 +614,7 @@ export default function FloorManagement({
                         {/* Floor Shadow */}
                         <span
                           style={{ transform: "translateZ(1px)" }}
-                          className="pointer-events-none absolute -inset-1 rounded-xl bg-ink/20 blur-[4px]"
+                          className={`pointer-events-none absolute -inset-1 rounded-xl blur-[4px] ${table.state === "Needs help" ? "animate-pulse bg-coral/45" : table.state === "Cleaning" ? "animate-pulse bg-amber-400/45" : "bg-ink/20"}`}
                         />
 
                         {/* 3D Chairs with Seat + Upright Backrest */}
@@ -705,19 +755,39 @@ export default function FloorManagement({
                       <button
                         type="button"
                         onClick={async () => {
+                          const tableId = selected.apiId;
+                          const tableLabel = selected.label;
+                          const prevCallAt = selected.callAt;
                           try {
-                            await apiFetch(`/tables/${selected.apiId}`, {
+                            await apiFetch(`/tables/${tableId}`, {
                               method: "PATCH",
                               token: token(),
                               body: { status: "available" },
                             });
                             onTablesChange((cur) =>
                               cur.map((tItem) =>
-                                tItem.apiId === selected.apiId ? { ...tItem, state: "Available" } : tItem,
+                                tItem.apiId === tableId ? { ...tItem, state: "Available" } : tItem,
                               ),
                             );
                             setDraft((d) => ({ ...d, state: "Available" }));
-                            notify(`${selected.label} marked cleared & available`);
+                            notify(`${tableLabel} marked cleared & available`, async () => {
+                              try {
+                                await apiFetch(`/tables/${tableId}`, {
+                                  method: "PATCH",
+                                  token: token(),
+                                  body: { status: "cleaning" },
+                                });
+                                onTablesChange((cur) =>
+                                  cur.map((tItem) =>
+                                    tItem.apiId === tableId
+                                      ? { ...tItem, state: "Cleaning", callAt: prevCallAt }
+                                      : tItem,
+                                  ),
+                                );
+                              } catch {
+                                // ignore
+                              }
+                            });
                           } catch (err) {
                             setError(err instanceof Error ? err.message : "Could not mark cleared.");
                           }
@@ -1277,6 +1347,7 @@ function mapTable(table: Record<string, unknown>): FloorTable {
     state: statusMap[String(table.status)] || "Available",
     positionX: Number(table.positionX || 0),
     positionY: Number(table.positionY || 0),
+    callAt: table.callAt ? String(table.callAt) : undefined,
   };
 }
 

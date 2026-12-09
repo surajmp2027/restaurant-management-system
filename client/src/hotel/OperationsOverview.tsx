@@ -8,11 +8,15 @@ type Order = { id: string; table: string; items: string; amount: number; status:
 type Table = { id: number; apiId?: string; label?: string; seats: number; state: 'Available' | 'Seated' | 'Needs help' | 'Ready' | 'Cleaning' };
 type View = 'Overview' | 'Floor' | 'Kitchen' | 'Orders' | 'Menu' | 'Inventory' | 'Billing' | 'Team' | 'Reports';
 
-export default function OperationsOverview({ orders, tables, setView }: { orders: Order[]; tables: Table[]; setView: (view: View) => void }) {
+export default function OperationsOverview({ orders, tables, setView, openQrs }: { orders: Order[]; tables: Table[]; setView: (view: View) => void; openQrs?: () => void }) {
   const { t } = useLanguage();
   const [lowStockItems, setLowStockItems] = useState<{ _id: string; name: string; stock: number; unit: string }[]>([]);
   const [cashRequests, setCashRequests] = useState<{ _id: string; orderNumber: string }[]>([]);
   const [stations, setStations] = useState<string[]>(['hot-line', 'grill', 'bar', 'dessert']);
+  const [menuCount, setMenuCount] = useState(0);
+  const [hasSettings, setHasSettings] = useState(false);
+  const [sitePublished, setSitePublished] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => localStorage.getItem('websone-onboarding-dismissed') === '1');
 
   useEffect(() => {
     apiFetch<{ ingredients: { _id: string; name: string; stock: number; unit: string; lowStock?: boolean }[] }>('/inventory')
@@ -21,8 +25,17 @@ export default function OperationsOverview({ orders, tables, setView }: { orders
     apiFetch<{ requests: { _id: string; orderNumber: string }[] }>('/payments/cash-requests')
       .then((res) => setCashRequests(res.requests || []))
       .catch(() => undefined);
-    apiFetch<{ stations?: string[] }>('/menu')
-      .then((res) => { if (res.stations?.length) setStations(res.stations); })
+    apiFetch<{ items?: unknown[]; stations?: string[] }>('/menu')
+      .then((res) => {
+        if (res.stations?.length) setStations(res.stations);
+        setMenuCount((res.items || []).length);
+      })
+      .catch(() => undefined);
+    apiFetch<{ settings?: { wifiSsid?: string; gstin?: string } }>('/hotel/settings')
+      .then((res) => setHasSettings(Boolean(res.settings?.wifiSsid || res.settings?.gstin)))
+      .catch(() => undefined);
+    apiFetch<{ website?: { enabled?: boolean; published?: boolean } }>('/hotel/website')
+      .then((res) => setSitePublished(Boolean(res.website?.enabled || res.website?.published)))
       .catch(() => undefined);
   }, []);
 
@@ -78,7 +91,45 @@ export default function OperationsOverview({ orders, tables, setView }: { orders
     { label: t('overview.requests'), value: alerts.length, helper: alerts.length ? 'Action needed now' : 'All clear', icon: Bell, tone: 'bg-rose-100', target: (alerts[0]?.target || 'Team') as View },
   ];
 
+  const onboardingSteps = [
+    { id: 'menu', label: '1. Add 3+ dishes', done: menuCount >= 3, action: () => setView('Menu') },
+    { id: 'qr', label: '2. Print Table QRs', done: tables.length > 0, action: () => (openQrs ? openQrs() : setView('Floor')) },
+    { id: 'settings', label: '3. Set Wi-Fi & GSTIN', done: hasSettings, action: () => setView('Reports') },
+    { id: 'site', label: '4. Publish Website', done: sitePublished, action: () => setView('Overview') },
+  ];
+  const completedSteps = onboardingSteps.filter((s) => s.done).length;
+
   return <>
+    {!onboardingDismissed && completedSteps < onboardingSteps.length && (
+      <section className="mb-5 rounded-xl border border-moss/25 bg-white p-4 shadow-panel">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="m-0 text-[9px] font-bold uppercase tracking-[.16em] text-moss">Quick Launch Checklist · {completedSteps}/4 Complete</p>
+            <h2 className="m-0 mt-0.5 text-sm font-bold">Go live in 10 minutes</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => { localStorage.setItem('websone-onboarding-dismissed', '1'); setOnboardingDismissed(true); }}
+            className="rounded-lg border border-ink/10 px-2.5 py-1 text-[10px] font-bold text-ink/60 hover:bg-paper"
+          >
+            Dismiss
+          </button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {onboardingSteps.map((step) => (
+            <button
+              key={step.id}
+              type="button"
+              onClick={step.action}
+              className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-left text-xs font-bold transition ${step.done ? 'border-moss/30 bg-leaf/60 text-moss' : 'border-ink/10 bg-paper text-ink hover:border-moss'}`}
+            >
+              <span>{step.label}</span>
+              {step.done ? <Check size={14} /> : <ArrowRight size={13} />}
+            </button>
+          ))}
+        </div>
+      </section>
+    )}
     <section className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
       {cards.map(({ label, value, helper, icon: Icon, tone, target }) => (
         <button

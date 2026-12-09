@@ -117,6 +117,22 @@ html {
   }
 }
 
+@keyframes shimmerSweep {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, rgba(24, 51, 47, 0.06) 25%, rgba(24, 51, 47, 0.12) 50%, rgba(24, 51, 47, 0.06) 75%);
+  background-size: 200% 100%;
+  animation: shimmerSweep 1.5s ease-in-out infinite;
+}
+
+html.dark .skeleton {
+  background: linear-gradient(90deg, rgba(230, 239, 233, 0.06) 25%, rgba(230, 239, 233, 0.14) 50%, rgba(230, 239, 233, 0.06) 75%);
+  background-size: 200% 100%;
+}
+
 .morph-detail-enter {
   animation: cardMorphIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

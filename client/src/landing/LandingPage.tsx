@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   BarChart3,
@@ -32,6 +35,9 @@ import {
 import { captureUtmParams, getUtmParams } from '../lib/utm';
 import { openConsentPreferences } from '../lib/consent';
 import { useTheme } from '../theme';
+
+gsap.registerPlugin(ScrollTrigger);
+const HeroScene3D = lazy(() => import('../components/HeroScene3D'));
 
 const PROBLEMS = [
   {
@@ -198,8 +204,33 @@ export default function LandingPage() {
     setActiveShowcase(card);
   };
 
+  const pageRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     captureUtmParams();
+    const ctx = gsap.context(() => {
+      gsap.from('.hero-stagger', {
+        y: 22,
+        opacity: 0,
+        duration: 0.65,
+        stagger: 0.09,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      });
+      gsap.from('.gsap-benefit-card', {
+        y: 24,
+        opacity: 0,
+        duration: 0.55,
+        stagger: 0.08,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity',
+        scrollTrigger: {
+          trigger: '.gsap-benefits-grid',
+          start: 'top 85%',
+          once: true,
+        },
+      });
+    }, pageRef);
+    return () => ctx.revert();
   }, []);
 
   const filteredFaqs = FAQS.filter((f) => {
@@ -234,7 +265,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-paper text-ink">
+    <div ref={pageRef} className="min-h-screen bg-paper text-ink">
       <SkipToContentLink targetId="main-content" />
       <ScrollProgressBar />
       {/* 1. Nav Bar */}
@@ -315,18 +346,21 @@ export default function LandingPage() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c1c15]/95 via-[#0c1c15]/80 to-[#0c1c15]/60"
           />
+          <Suspense fallback={null}>
+            <HeroScene3D />
+          </Suspense>
           <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-12 lg:py-24">
             <div className="lg:col-span-7">
-              <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#c59d5f]/40 bg-[#c59d5f]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[.2em] text-[#c59d5f]">
+              <p className="hero-stagger mb-3 inline-flex items-center gap-2 rounded-full border border-[#c59d5f]/40 bg-[#c59d5f]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[.2em] text-[#c59d5f]">
                 HOSPITALITY OPERATIONS PLATFORM
               </p>
-              <h1 className="m-0 font-display text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-[52px] lg:leading-[1.08]">
+              <h1 className="hero-stagger m-0 font-display text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-[52px] lg:leading-[1.08]">
                 QR table ordering, live kitchen display, and your hotel website in one workspace.
               </h1>
-              <p className="mt-4 max-w-xl text-sm leading-6 text-white/80 sm:text-base">
+              <p className="hero-stagger mt-4 max-w-xl text-sm leading-6 text-white/80 sm:text-base">
                 Run your dining floor, kitchen stations, barcode &amp; bill inventory, split billing, and online table reservations from a single real-time system built for modern restaurants.
               </p>
-              <div className="mt-7 flex flex-wrap items-center gap-3">
+              <div className="hero-stagger mt-7 flex flex-wrap items-center gap-3">
                 <a
                   href="#trial"
                   className="inline-flex items-center gap-2 rounded-lg bg-[#c59d5f] px-5 py-3 text-xs font-extrabold text-[#173026] transition duration-200 hover:-translate-y-0.5 hover:opacity-95"
@@ -367,7 +401,7 @@ export default function LandingPage() {
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34d399]" /> Live
                   </span>
                 </div>
-                <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-[11px] font-bold">
+                <div className="relative mb-3 grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-[11px] font-bold">
                   {(
                     [
                       ['floor', 'Floor & QR'],
@@ -379,13 +413,27 @@ export default function LandingPage() {
                       key={id}
                       type="button"
                       onClick={() => setHeroTab(id)}
-                      className={`rounded-lg py-1.5 transition ${heroTab === id ? 'bg-[#c59d5f] text-[#173026]' : 'text-white/70 hover:text-white'
-                        }`}
+                      className={`relative z-10 rounded-lg py-1.5 transition-colors duration-200 ${heroTab === id ? 'text-[#173026]' : 'text-white/70 hover:text-white'}`}
                     >
+                      {heroTab === id && (
+                        <motion.span
+                          layoutId="hero-tab-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 -z-10 rounded-lg bg-[#c59d5f]"
+                        />
+                      )}
                       {label}
                     </button>
                   ))}
                 </div>
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={heroTab}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  >
                 {heroTab === 'floor' && (
                   <>
                     <div className="grid grid-cols-3 gap-2.5 text-center">
@@ -470,6 +518,8 @@ export default function LandingPage() {
                     </div>
                   </>
                 )}
+                  </motion.div>
+                </AnimatePresence>
                 <p className="mb-0 mt-3 flex items-center gap-1.5 text-[10px] text-white/55">
                   <ShieldCheck size={12} className="text-[#86efac]" />
                   Encrypted sessions · Tenant-isolated · Built for busy service
@@ -665,9 +715,9 @@ export default function LandingPage() {
             <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">BENEFITS</p>
             <h2 className="m-0 font-display text-3xl font-extrabold">Built for faster turns and cleaner margins</h2>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="gsap-benefits-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {BENEFITS.map((b) => (
-              <div key={b.label} className="rounded-xl border border-ink/10 bg-white p-5">
+              <div key={b.label} className="gsap-benefit-card rounded-xl border border-ink/10 bg-white p-5">
                 <b className="font-display text-2xl font-extrabold tabular-nums text-moss">{b.metric}</b>
                 <p className="mb-1 mt-1 text-xs font-bold">{b.label}</p>
                 <p className="m-0 text-xs leading-5 text-ink/70">{b.detail}</p>
@@ -906,9 +956,12 @@ export default function LandingPage() {
           onClick={() => setActiveShowcase(null)}
           className="fixed inset-0 z-[999] grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
         >
-          <article
+          <motion.article
+            initial={{ opacity: 0, scale: 0.92, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="morph-detail-enter relative w-full max-w-lg overflow-hidden rounded-2xl border border-ink/15 bg-white shadow-2xl"
+            className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-ink/15 bg-white shadow-2xl"
           >
             <button
               type="button"
@@ -934,7 +987,7 @@ export default function LandingPage() {
                 </a>
               </div>
             </div>
-          </article>
+          </motion.article>
         </div>
       )}
     </div>
