@@ -57,7 +57,7 @@ type Overview = {
   due: { total: number; count: number };
   monthlyRecurring: number;
 };
-const tokenKey = "websone-platform-token";
+const tokenKey = "dinecore-platform-token";
 const formatMoney = (value: number) =>
   `₹${Number(value || 0).toLocaleString("en-IN")}`;
 
@@ -274,7 +274,7 @@ export default function PlatformApp() {
       <main className="min-w-0 flex-1">
         <header className="flex h-[68px] items-center justify-between border-b border-[#18332f]/10 bg-white px-5 sm:px-8">
           <div>
-            <span className="text-xs text-[#18332f]/45">Suraj Labs</span>
+            <span className="text-xs text-[#18332f]/45">DineCore</span>
             <ChevronRight size={13} className="mx-2 inline text-[#18332f]/30" />
             <b className="text-xs">Platform overview</b>
           </div>
@@ -685,7 +685,7 @@ function PlatformLogin({
           </p>
         </div>
         <small className="text-[10px] text-white/35">
-          Restricted platform access · Suraj Labs
+          Restricted platform access · DineCore
         </small>
       </section>
       <section className="relative grid place-items-center p-6">

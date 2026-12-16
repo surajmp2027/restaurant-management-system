@@ -1,5 +1,5 @@
 {
-  "name": "websone-restaurant-platform",
+  "name": "dinecore-restaurant-platform",
   "private": true,
   "workspaces": ["client", "server"],
   "scripts": {

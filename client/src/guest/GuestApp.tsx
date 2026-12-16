@@ -128,7 +128,7 @@ export default function GuestApp() {
   const [loadError, setLoadError] = useState("");
   const [category, setCategory] = useState("All");
   const [menuSearch, setMenuSearch] = useState("");
-  const [pinToken, setPinToken] = useState(() => sessionStorage.getItem(`websone-pin-${tableCode}`) || "");
+  const [pinToken, setPinToken] = useState(() => sessionStorage.getItem(`dinecore-pin-${tableCode}`) || "");
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
@@ -152,13 +152,13 @@ export default function GuestApp() {
   const [recommendations, setRecommendations] = useState<MenuItem[]>([]);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, { name: string; priceDelta: number }[]>>({});
   const [optionItem, setOptionItem] = useState<MenuItem | null>(null);
-  const [guestId] = useState(() => localStorage.getItem("websone-guest-id") || (() => { const id = `g_${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem("websone-guest-id", id); return id; })());
+  const [guestId] = useState(() => localStorage.getItem("dinecore-guest-id") || (() => { const id = `g_${Math.random().toString(36).slice(2, 10)}`; localStorage.setItem("dinecore-guest-id", id); return id; })());
   const [payingOnline, setPayingOnline] = useState(false);
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== "undefined" ? !navigator.onLine : false));
   const [reconnecting, setReconnecting] = useState(false);
   const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineOrder[]>(() => {
     try {
-      const raw = localStorage.getItem(`websone-offline-orders-${tableCode}`);
+      const raw = localStorage.getItem(`dinecore-offline-orders-${tableCode}`);
       return raw ? (JSON.parse(raw) as QueuedOfflineOrder[]) : [];
     } catch {
       return [];
@@ -367,7 +367,7 @@ export default function GuestApp() {
         { method: "POST", body: { pin: pinInput.trim() } },
       );
       if (res.pinToken) {
-        sessionStorage.setItem(`websone-pin-${tableCode}`, res.pinToken);
+        sessionStorage.setItem(`dinecore-pin-${tableCode}`, res.pinToken);
         setPinToken(res.pinToken);
       }
       setPinModalOpen(false);
@@ -383,8 +383,8 @@ export default function GuestApp() {
   const persistOfflineQueue = (next: QueuedOfflineOrder[]) => {
     setOfflineQueue(next);
     try {
-      if (next.length) localStorage.setItem(`websone-offline-orders-${tableCode}`, JSON.stringify(next));
-      else localStorage.removeItem(`websone-offline-orders-${tableCode}`);
+      if (next.length) localStorage.setItem(`dinecore-offline-orders-${tableCode}`, JSON.stringify(next));
+      else localStorage.removeItem(`dinecore-offline-orders-${tableCode}`);
     } catch {
       // ignore storage quota errors
     }
@@ -393,7 +393,7 @@ export default function GuestApp() {
   const flushOfflineQueue = async () => {
     let current: QueuedOfflineOrder[] = [];
     try {
-      const raw = localStorage.getItem(`websone-offline-orders-${tableCode}`);
+      const raw = localStorage.getItem(`dinecore-offline-orders-${tableCode}`);
       current = raw ? (JSON.parse(raw) as QueuedOfflineOrder[]) : [];
     } catch {
       current = [];
@@ -517,7 +517,7 @@ export default function GuestApp() {
       }
       const msg = requestError instanceof Error ? requestError.message : "Order could not be sent.";
       if (msg.toLowerCase().includes("pin")) {
-        sessionStorage.removeItem(`websone-pin-${tableCode}`);
+        sessionStorage.removeItem(`dinecore-pin-${tableCode}`);
         setPinToken("");
         setPinModalOpen(true);
       }
@@ -554,7 +554,7 @@ export default function GuestApp() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not send group order.";
       if (msg.toLowerCase().includes("pin")) {
-        sessionStorage.removeItem(`websone-pin-${tableCode}`);
+        sessionStorage.removeItem(`dinecore-pin-${tableCode}`);
         setPinToken("");
         setPinModalOpen(true);
       }

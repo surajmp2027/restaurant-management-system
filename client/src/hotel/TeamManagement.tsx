@@ -26,7 +26,7 @@ type GuestCall = { _id: string; label: string; floor: string; seats: number; cal
 type CashRequest = { _id: string; orderNumber: string; total: number; tableId?: { label?: string }; updatedAt?: string };
 
 function currentRole() {
-  return localStorage.getItem('websone-role') || 'staff';
+  return localStorage.getItem('dinecore-role') || 'staff';
 }
 
 export default function TeamManagement({
@@ -63,8 +63,8 @@ export default function TeamManagement({
   const [loading, setLoading] = useState(true);
   const [pushEnabled, setPushEnabled] = useState(false);
   const actorRole = useMemo(currentRole, []);
-  const token = localStorage.getItem('websone-token') || '';
-  const selfId = useMemo(() => localStorage.getItem('websone-user-id') || '', []);
+  const token = localStorage.getItem('dinecore-token') || '';
+  const selfId = useMemo(() => localStorage.getItem('dinecore-user-id') || '', []);
   const canAdminister = ['hotel-superadmin', 'hotel-admin', 'admin'].includes(actorRole);
   const roleOptions = ['hotel-superadmin', 'admin'].includes(actorRole)
     ? ['hotel-admin', 'manager', 'staff', 'kitchen']

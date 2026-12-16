@@ -77,7 +77,7 @@ export default function Reports() {
 
   const load = async () => {
     setLoading(true); setError('');
-    const token = localStorage.getItem('websone-token') || '';
+    const token = localStorage.getItem('dinecore-token') || '';
     try {
       const [rep, zRes, auditRes, shiftRes, wasteRes, settingsRes] = await Promise.all([
         apiFetch<Report>(`/reports/range?from=${from}&to=${to}`, { token }),
@@ -310,7 +310,7 @@ export default function Reports() {
                       try {
                         const res = await apiFetch<{ summaryText: string; whatsappUrl: string }>(
                           `/hotel/eod-digest${ownerPhone.trim() ? `?phone=${encodeURIComponent(ownerPhone.trim())}` : ''}`,
-                          { token: localStorage.getItem('websone-token') || '' },
+                          { token: localStorage.getItem('dinecore-token') || '' },
                         );
                         setEodDigest(res);
                         if (res.whatsappUrl) {
@@ -439,7 +439,7 @@ export default function Reports() {
                         try {
                           await apiFetch('/hotel/settings', {
                             method: 'PATCH',
-                            token: localStorage.getItem('websone-token') || '',
+                            token: localStorage.getItem('dinecore-token') || '',
                             body: { gstin, fssaiNumber, address: hotelAddress, promos },
                           });
                         } finally {
@@ -505,7 +505,7 @@ export default function Reports() {
                         try {
                           await apiFetch('/hotel/petty-cash', {
                             method: 'POST',
-                            token: localStorage.getItem('websone-token') || '',
+                            token: localStorage.getItem('dinecore-token') || '',
                             body: { amount: amt, reason: pettyReason.trim(), receiptNote: pettyReceipt.trim() },
                           });
                           setPettyAmount('');

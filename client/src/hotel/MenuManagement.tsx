@@ -36,7 +36,7 @@ export default function MenuManagement() {
   const [loading, setLoading] = useState(true);
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [draggedId, setDraggedId] = useState<string | null>(null);
-  const token = localStorage.getItem('websone-token') || '';
+  const token = localStorage.getItem('dinecore-token') || '';
   const canManage = ['hotel-superadmin', 'hotel-admin', 'admin', 'manager'].includes(readHotelRole(token));
   const load = async () => {
     setLoading(true);
@@ -415,5 +415,5 @@ function Field({ label, value, onChange, type = 'text', placeholder = '' }: { la
 function splitValues(value: string) { return value.split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean); }
 
 function readHotelRole(_token: string) {
-  return localStorage.getItem('websone-role') || 'staff';
+  return localStorage.getItem('dinecore-role') || 'staff';
 }

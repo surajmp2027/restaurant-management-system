@@ -1,6 +1,6 @@
 import { getConsentState } from './consent';
 
-const UTM_KEY = 'websone-utm';
+const UTM_KEY = 'dinecore-utm';
 
 export type UtmData = {
   utm_source?: string;

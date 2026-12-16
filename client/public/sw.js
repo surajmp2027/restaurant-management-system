@@ -1,4 +1,4 @@
-const CACHE_NAME = 'websone-pwa-v2';
+const CACHE_NAME = 'dinecore-pwa-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

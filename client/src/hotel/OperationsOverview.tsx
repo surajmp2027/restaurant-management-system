@@ -16,7 +16,7 @@ export default function OperationsOverview({ orders, tables, setView, openQrs }:
   const [menuCount, setMenuCount] = useState(0);
   const [hasSettings, setHasSettings] = useState(false);
   const [sitePublished, setSitePublished] = useState(false);
-  const [onboardingDismissed, setOnboardingDismissed] = useState(() => localStorage.getItem('websone-onboarding-dismissed') === '1');
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => localStorage.getItem('dinecore-onboarding-dismissed') === '1');
 
   useEffect(() => {
     apiFetch<{ ingredients: { _id: string; name: string; stock: number; unit: string; lowStock?: boolean }[] }>('/inventory')
@@ -109,7 +109,7 @@ export default function OperationsOverview({ orders, tables, setView, openQrs }:
           </div>
           <button
             type="button"
-            onClick={() => { localStorage.setItem('websone-onboarding-dismissed', '1'); setOnboardingDismissed(true); }}
+            onClick={() => { localStorage.setItem('dinecore-onboarding-dismissed', '1'); setOnboardingDismissed(true); }}
             className="rounded-lg border border-ink/10 px-2.5 py-1 text-[10px] font-bold text-ink/60 hover:bg-paper"
           >
             Dismiss

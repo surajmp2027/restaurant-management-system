@@ -35,10 +35,10 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem('websone-language');
+    const saved = localStorage.getItem('dinecore-language');
     return saved === 'hi' || saved === 'kn' ? saved : 'en';
   });
-  const setLanguage = (next: Language) => { setLanguageState(next); localStorage.setItem('websone-language', next); };
+  const setLanguage = (next: Language) => { setLanguageState(next); localStorage.setItem('dinecore-language', next); };
   const t = (key: MessageKey) => copy[language][key] || copy.en[key];
   return <LanguageContext.Provider value={{ language, setLanguage, t }}>{children}</LanguageContext.Provider>;
 }

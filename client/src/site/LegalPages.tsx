@@ -9,7 +9,7 @@ export default function LegalPages({ kind }: { kind: LegalDocKind }) {
       <header className="border-b border-ink/10 bg-white px-5 py-4">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
           <a href="/" className="inline-flex items-center gap-2 text-xs font-bold text-moss no-underline hover:underline">
-            <ArrowLeft size={14} /> Back to Suraj Labs
+            <ArrowLeft size={14} /> Back to DineCore
           </a>
           <nav className="flex flex-wrap items-center gap-4 text-xs font-semibold">
             <a href="/privacy" className={kind === 'privacy' ? 'font-extrabold text-moss underline' : 'text-ink/70 hover:text-ink'}>Privacy Policy</a>
@@ -33,7 +33,7 @@ export default function LegalPages({ kind }: { kind: LegalDocKind }) {
               <ShieldCheck size={20} />
               <span className="text-[11px] font-bold uppercase tracking-wider">Privacy Policy</span>
             </div>
-            <h1 className="m-0 font-display text-3xl font-extrabold">How Suraj Labs collects, uses, retains &amp; protects data</h1>
+            <h1 className="m-0 font-display text-3xl font-extrabold">How DineCore collects, uses, retains &amp; protects data</h1>
             <p className="text-sm leading-6 text-ink/75">
               Effective Date: December 2026. We follow data minimization principles so restaurants, staff, and dining guests always know what data is collected, why it is processed, how long it stays, and how consent can be withdrawn in one click.
             </p>
@@ -103,7 +103,7 @@ export default function LegalPages({ kind }: { kind: LegalDocKind }) {
             </div>
             <h1 className="m-0 font-display text-3xl font-extrabold">Terms of Service</h1>
             <p className="text-sm leading-6 text-ink/75">
-              By accessing or using the Suraj Labs platform (including restaurant workspaces, QR table ordering, and public booking websites), you agree to the following terms:
+              By accessing or using the DineCore platform (including restaurant workspaces, QR table ordering, and public booking websites), you agree to the following terms:
             </p>
             <ul className="list-disc space-y-2 pl-5 text-xs leading-6 text-ink/80">
               <li><b>Authorized Use:</b> Restaurant workspaces are multi-tenant and isolated per venue. Staff credentials and 4-digit Table PINs must not be shared outside authorized personnel and seated guests.</li>

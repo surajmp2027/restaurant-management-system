@@ -28,7 +28,7 @@ const emptyDraft: Draft = {
   floor: "Main dining room",
   state: "Available",
 };
-const token = () => localStorage.getItem("websone-token") || "";
+const token = () => localStorage.getItem("dinecore-token") || "";
 
 export default function FloorManagement({
   tables,
@@ -1337,7 +1337,7 @@ function Field({
 }
 
 function roleCanEdit() {
-  const role = localStorage.getItem("websone-role") || "";
+  const role = localStorage.getItem("dinecore-role") || "";
   return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
 }
 

@@ -1,6 +1,6 @@
-const CONSENT_KEY = 'websone-consent-v1';
-const LEGACY_COOKIE_ACK = 'websone-cookie-ack';
-const UTM_KEY = 'websone-utm';
+const CONSENT_KEY = 'dinecore-consent-v1';
+const LEGACY_COOKIE_ACK = 'dinecore-cookie-ack';
+const UTM_KEY = 'dinecore-utm';
 
 export type ConsentPreferences = {
   essential: true;
@@ -66,5 +66,5 @@ export function revokeOptionalConsent(): ConsentPreferences {
 }
 
 export function openConsentPreferences(): void {
-  window.dispatchEvent(new CustomEvent('websone:open-consent'));
+  window.dispatchEvent(new CustomEvent('dinecore:open-consent'));
 }

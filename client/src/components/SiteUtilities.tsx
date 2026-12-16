@@ -170,8 +170,8 @@ export function CookieBanner() {
       setPreferences(cur.preferences);
       setModalOpen(true);
     };
-    window.addEventListener('websone:open-consent', handler);
-    return () => window.removeEventListener('websone:open-consent', handler);
+    window.addEventListener('dinecore:open-consent', handler);
+    return () => window.removeEventListener('dinecore:open-consent', handler);
   }, []);
 
   const acceptAll = () => {

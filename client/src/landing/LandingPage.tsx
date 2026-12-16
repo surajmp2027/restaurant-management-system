@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import BrandLogo from '../components/BrandLogo';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { AnimatePresence, motion } from 'motion/react';
@@ -182,7 +183,7 @@ const FAQS = [
 
 export default function LandingPage() {
   const { theme, toggleTheme } = useTheme();
-  const hasSession = Boolean(localStorage.getItem('websone-token'));
+  const hasSession = Boolean(localStorage.getItem('dinecore-token'));
   const [heroTab, setHeroTab] = useState<'floor' | 'kitchen' | 'website'>('floor');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [faqQuery, setFaqQuery] = useState('');
@@ -271,11 +272,8 @@ export default function LandingPage() {
       {/* 1. Nav Bar */}
       <header className="sticky top-0 z-30 border-b border-ink/10 bg-paper/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
-          <a href="#top" className="flex items-center gap-2.5 text-ink no-underline">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#173026] font-display text-base font-extrabold text-white">
-              S
-            </span>
-            <span className="font-display text-lg font-extrabold tracking-tight">Suraj Labs</span>
+          <a href="#top" className="flex items-center text-ink no-underline">
+            <BrandLogo size={36} wordmarkClassName="text-lg" />
           </a>
           <nav className="hidden items-center gap-6 text-xs font-semibold text-ink/75 md:flex">
             <a href="#features" className="hover:text-ink">Features</a>
@@ -632,7 +630,7 @@ export default function LandingPage() {
               <p className="mb-1 text-[11px] font-bold uppercase tracking-[.18em] text-moss">THE SOLUTION</p>
               <h2 className="m-0 font-display text-3xl font-extrabold">One live system from website booking to final receipt</h2>
               <p className="mt-3 text-sm leading-6 text-ink/75">
-                Instead of stitching together separate QR menus, kitchen printers, spreadsheets, and an external website builder, Suraj Labs runs every touchpoint off one source of truth.
+                Instead of stitching together separate QR menus, kitchen printers, spreadsheets, and an external website builder, DineCore runs every touchpoint off one source of truth.
               </p>
               <ul className="mt-5 space-y-2.5 p-0 text-xs font-semibold text-ink/85">
                 {[
@@ -920,8 +918,8 @@ export default function LandingPage() {
         <footer className="border-t border-ink/10 bg-white">
           <div className="mx-auto grid max-w-6xl gap-6 px-5 py-10 text-xs sm:grid-cols-4">
             <div>
-              <b className="font-display text-base">Suraj Labs</b>
-              <p className="mb-0 mt-1.5 text-ink/65">
+              <BrandLogo size={28} wordmarkClassName="text-base" />
+              <p className="mb-0 mt-2 text-ink/65">
                 Hospitality operations, QR table ordering, KDS, and custom hotel websites in one system.
               </p>
             </div>
@@ -949,15 +947,15 @@ export default function LandingPage() {
               <b className="text-[10px] uppercase tracking-wider text-ink/55">Portals</b>
               <a href="/login" className="block font-semibold text-ink hover:underline">Hotel Workspace Login</a>
               <a href="/platform" className="block font-semibold text-ink hover:underline">Platform Control Room</a>
-              <p className="pt-2 text-[11px] text-ink/50">© {new Date().getFullYear()} Suraj Labs · TLS/SSL Secured</p>
+              <p className="pt-2 text-[11px] text-ink/50">© {new Date().getFullYear()} DineCore · TLS/SSL Secured</p>
             </div>
           </div>
         </footer>
       </main>
       <BackToTopButton />
       <FloatingContactButton
-        title="Talk to Suraj Labs"
-        email="support@surajlabs.in"
+        title="Talk to DineCore"
+        email="support@dinecore.app"
         ctaHref="#trial"
         ctaLabel="Request 30-day free trial"
       />

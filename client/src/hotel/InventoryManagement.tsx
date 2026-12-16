@@ -42,7 +42,7 @@ type StockAudit = {
   createdAt: string;
 };
 
-const token = () => localStorage.getItem('websone-token') || '';
+const token = () => localStorage.getItem('dinecore-token') || '';
 
 export default function InventoryManagement() {
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);

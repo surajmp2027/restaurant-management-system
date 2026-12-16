@@ -2,7 +2,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { prisma } from './prisma.js';
 
 function pinSecret(): string {
-  return process.env.JWT_SECRET || 'websone-dev-table-pin-secret';
+  return process.env.JWT_SECRET || 'dinecore-dev-table-pin-secret';
 }
 
 export function generateTablePin(): string {

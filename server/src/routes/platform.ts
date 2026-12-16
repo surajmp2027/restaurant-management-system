@@ -510,7 +510,7 @@ router.get('/export/hotels.xlsx', asyncRoute(async (_req, res) => {
   ]);
   const hotelById = new Map(hotels.map((hotel) => [hotel.id, hotel]));
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Suraj Labs';
+  workbook.creator = 'DineCore';
   const hotelSheet = workbook.addWorksheet('Hotels');
   hotelSheet.columns = [
     { header: 'Hotel', key: 'name', width: 28 }, { header: 'Workspace', key: 'slug', width: 24 }, { header: 'Status', key: 'status', width: 14 },

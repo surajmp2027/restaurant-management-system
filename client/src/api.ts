@@ -8,7 +8,7 @@ function readCookie(name: string): string {
 
 function csrfHeaders(method: string): Record<string, string> {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) return {};
-  const csrf = readCookie('websone_csrf');
+  const csrf = readCookie('dinecore_csrf');
   return csrf ? { 'X-CSRF-Token': csrf } : {};
 }
 

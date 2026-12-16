@@ -44,6 +44,7 @@ import { useLanguage, type MessageKey } from "./i18n";
 import { useTheme } from "./theme";
 import { formatElapsedMinutes } from "./format";
 import { PaginationBar, usePagination } from "./components/Pagination";
+import BrandLogo from "./components/BrandLogo";
 
 type View =
   | "Overview"
@@ -332,9 +333,9 @@ export function Workspace() {
   };
   const signOut = () => {
     void apiFetch("/auth/logout", { method: "POST" }).catch(() => undefined);
-    localStorage.removeItem("websone-token");
-    localStorage.removeItem("websone-role");
-    localStorage.removeItem("websone-user-id");
+    localStorage.removeItem("dinecore-token");
+    localStorage.removeItem("dinecore-role");
+    localStorage.removeItem("dinecore-user-id");
     setAuthenticated(false);
     setProfileOpen(false);
     setRestaurant(null);
@@ -380,7 +381,7 @@ export function Workspace() {
     }
   };
   useEffect(() => {
-    localStorage.removeItem("websone-token");
+    localStorage.removeItem("dinecore-token");
     setSessionReady(false);
     apiFetch<{
       user: {
@@ -396,8 +397,8 @@ export function Workspace() {
     }>("/session")
       .then(({ user, restaurant: venue }) => {
         setAuthenticated(true);
-        localStorage.setItem("websone-role", user.role);
-        localStorage.setItem("websone-user-id", user.id || "");
+        localStorage.setItem("dinecore-role", user.role);
+        localStorage.setItem("dinecore-user-id", user.id || "");
         setLanguage(user.preferredLanguage || "en");
         setCurrentUser({
           id: user.id,
@@ -418,8 +419,8 @@ export function Workspace() {
         setSessionReady(true);
       })
       .catch(() => {
-        localStorage.removeItem("websone-role");
-        localStorage.removeItem("websone-user-id");
+        localStorage.removeItem("dinecore-role");
+        localStorage.removeItem("dinecore-user-id");
         setAuthenticated(false);
         setSessionReady(true);
       });
@@ -570,12 +571,7 @@ export function Workspace() {
           href="#home"
           onClick={(event) => event.preventDefault()}
         >
-          <span className="grid h-8 w-8 place-items-center rounded-xl bg-ink text-citrus">
-            <span className="text-lg font-extrabold">s</span>
-          </span>
-          <span className="font-display text-lg font-extrabold tracking-tight text-ink">
-            suraj<span className="ml-1 font-medium text-moss">labs</span>
-          </span>
+          <BrandLogo size={32} wordmarkClassName="text-lg" />
         </a>
         <div
           className="mb-4 flex items-center gap-3 rounded-xl border border-ink/10 p-2.5 text-left"
@@ -597,7 +593,7 @@ export function Workspace() {
                       method: "POST",
                       body: { restaurantId: targetId },
                     });
-                    if (res.token) localStorage.setItem("websone-token", res.token);
+                    if (res.token) localStorage.setItem("dinecore-token", res.token);
                     window.location.reload();
                   } catch (err) {
                     notify(err instanceof Error ? err.message : "Could not switch branch.");
@@ -1388,9 +1384,9 @@ function Kitchen({
   const [newStationName, setNewStationName] = useState("");
   const [renamingStation, setRenamingStation] = useState<{ oldName: string; newName: string } | null>(null);
   const [stationError, setStationError] = useState("");
-  const token = localStorage.getItem("websone-token") || "";
+  const token = localStorage.getItem("dinecore-token") || "";
   const canManageStations = (() => {
-    const role = localStorage.getItem("websone-role") || "";
+    const role = localStorage.getItem("dinecore-role") || "";
     return ["hotel-superadmin", "hotel-admin", "admin", "manager"].includes(role);
   })();
 
@@ -2026,12 +2022,12 @@ function Kitchen({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState("");
       const [workspaceSlug, setWorkspaceSlug] = useState(
-                  () => localStorage.getItem("websone-last-workspace") || "",
+                  () => localStorage.getItem("dinecore-last-workspace") || "",
       );
       const [savedWorkspaces] = useState<string[]>(() => {
                   try {
                     return JSON.parse(
-      localStorage.getItem("websone-workspaces") || "[]",
+      localStorage.getItem("dinecore-workspaces") || "[]",
       ) as string[];
                   } catch {
                     return [];
@@ -2054,11 +2050,11 @@ function Kitchen({
       restaurant: {slug: string };
                     }>("/auth/login", body);
       setLanguage(result.user.preferredLanguage || "en");
-      if (result.user.role) localStorage.setItem("websone-role", result.user.role);
-      if (result.user.id) localStorage.setItem("websone-user-id", result.user.id);
-      localStorage.setItem("websone-last-workspace", result.restaurant.slug);
+      if (result.user.role) localStorage.setItem("dinecore-role", result.user.role);
+      if (result.user.id) localStorage.setItem("dinecore-user-id", result.user.id);
+      localStorage.setItem("dinecore-last-workspace", result.restaurant.slug);
       localStorage.setItem(
-      "websone-workspaces",
+      "dinecore-workspaces",
       JSON.stringify([
       ...new Set([...savedWorkspaces, result.restaurant.slug]),
       ]),
@@ -2080,9 +2076,7 @@ function Kitchen({
         <section className="relative grid max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl md:grid-cols-2">
           <div className="hidden flex-col justify-between bg-ink p-8 text-white md:flex">
             <div>
-              <div className="text-xs font-bold tracking-[.18em] text-citrus">
-                SURAJ LABS
-              </div>
+              <BrandLogo size={32} wordmarkClassName="text-base" light />
               <h2 className="mt-16 font-display text-4xl font-extrabold leading-tight">
                 Your whole restaurant, in sync.
               </h2>

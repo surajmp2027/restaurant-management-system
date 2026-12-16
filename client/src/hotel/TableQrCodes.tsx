@@ -19,7 +19,7 @@ export default function TableQrCodes({ restaurantName, close }: { restaurantName
   const [floor, setFloor] = useState('Main dining room');
 
   useEffect(() => {
-    const token = localStorage.getItem('websone-token') || '';
+    const token = localStorage.getItem('dinecore-token') || '';
     apiFetch<{ tables: RestaurantTable[] }>('/tables', { token })
       .then(({ tables: loaded }) => { setTables(loaded); setSelected(loaded[0] || null); })
       .catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'Could not load tables.'));
@@ -48,7 +48,7 @@ export default function TableQrCodes({ restaurantName, close }: { restaurantName
     try {
       const result = await apiFetch<{ table: RestaurantTable }>('/tables', {
         method: 'POST',
-        token: localStorage.getItem('websone-token') || '',
+        token: localStorage.getItem('dinecore-token') || '',
         body: { label, seats: Number(seats), floor },
       });
       setTables((current) => [...current, result.table]);
@@ -67,7 +67,7 @@ export default function TableQrCodes({ restaurantName, close }: { restaurantName
     try {
       const result = await apiFetch<{ table: RestaurantTable }>(`/tables/${selected._id}/rotate-qr`, {
         method: 'POST',
-        token: localStorage.getItem('websone-token') || '',
+        token: localStorage.getItem('dinecore-token') || '',
         body: {},
       });
       setTables((cur) => cur.map((t) => (t._id === selected._id ? result.table : t)));
@@ -128,7 +128,7 @@ export default function TableQrCodes({ restaurantName, close }: { restaurantName
         <div className="flex flex-col items-center justify-center bg-paper p-6 text-center print:bg-white">
           <div className="qr-card rounded-xl bg-white p-5 shadow-panel print:shadow-none">
             <div className="mb-4 text-left">
-              <small className="text-[9px] font-bold tracking-[.15em] text-moss">{(restaurantName || 'SURAJ LABS').toUpperCase()}</small>
+              <small className="text-[9px] font-bold tracking-[.15em] text-moss">{(restaurantName || 'DINECORE').toUpperCase()}</small>
               <b className="mt-1 block font-display text-lg">{selected?.label || 'Choose a table'}</b>
             </div>
             {selected ? (

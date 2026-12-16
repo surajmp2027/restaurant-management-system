@@ -1,5 +1,5 @@
 <<<<<<< HEAD
-# Websone Restaurant Software
+# DineCore Restaurant Software
 
 Multi-tenant restaurant operations software built with React, TypeScript, Tailwind CSS, Node.js, Express, MongoDB, Mongoose and Socket.IO.
 

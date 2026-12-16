@@ -37,7 +37,7 @@ export default function WebsiteManagement({ notify }: { notify: (msg: string) =>
   const [galleryCaption, setGalleryCaption] = useState('');
   const [confirmRemove, setConfirmRemove] = useState<{ type: 'image' | 'section'; id: string; label: string } | null>(null);
   const [error, setError] = useState('');
-  const token = localStorage.getItem('websone-token') || '';
+  const token = localStorage.getItem('dinecore-token') || '';
 
   const load = async () => {
     setLoading(true);

@@ -115,8 +115,8 @@ describe('security helpers', () => {
   });
 
   it('parses cookie headers safely without throwing on malformed encoding', () => {
-    expect(parseCookies('websone_csrf=abc123; bad=%E0%A4%A')).toEqual({
-      websone_csrf: 'abc123',
+    expect(parseCookies('dinecore_csrf=abc123; bad=%E0%A4%A')).toEqual({
+      dinecore_csrf: 'abc123',
       bad: '%E0%A4%A',
     });
   });

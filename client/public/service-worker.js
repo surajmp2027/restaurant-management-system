@@ -1,4 +1,4 @@
-const OFFLINE_DB = 'websone-offline-db';
+const OFFLINE_DB = 'dinecore-offline-db';
 const OFFLINE_STORE = 'pending-requests';
 
 function openOfflineDb() {
@@ -70,7 +70,7 @@ self.addEventListener('fetch', (event) => {
         cloned.headers.forEach((value, key) => { headers[key] = value; });
         await queueRequest({ url: cloned.url, method: cloned.method, headers, body, queuedAt: Date.now() });
         if (self.registration.sync) {
-          try { await self.registration.sync.register('websone-sync'); } catch { /* ignore */ }
+          try { await self.registration.sync.register('dinecore-sync'); } catch { /* ignore */ }
         }
         return new Response(JSON.stringify({ ok: true, queuedOffline: true }), {
           status: 202,
@@ -82,7 +82,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('sync', (event) => {
-  if (event.tag === 'websone-sync') event.waitUntil(flushQueue());
+  if (event.tag === 'dinecore-sync') event.waitUntil(flushQueue());
 });
 
 self.addEventListener('message', (event) => {

@@ -2,11 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Response } from 'express';
 import { prisma } from './prisma.js';
 
-export const ACCESS_COOKIE = 'websone_access';
-export const REFRESH_COOKIE = 'websone_refresh';
-export const PLATFORM_ACCESS_COOKIE = 'websone_platform_access';
-export const PLATFORM_REFRESH_COOKIE = 'websone_platform_refresh';
-export const CSRF_COOKIE = 'websone_csrf';
+export const ACCESS_COOKIE = 'dinecore_access';
+export const REFRESH_COOKIE = 'dinecore_refresh';
+export const PLATFORM_ACCESS_COOKIE = 'dinecore_platform_access';
+export const PLATFORM_REFRESH_COOKIE = 'dinecore_platform_refresh';
+export const CSRF_COOKIE = 'dinecore_csrf';
 
 export function parseCookies(cookieHeader?: string): Record<string, string> {
   const out: Record<string, string> = {};

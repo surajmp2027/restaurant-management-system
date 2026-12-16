@@ -33,7 +33,7 @@ type CrmGuest = {
   lastTableLabel: string;
 };
 
-const token = () => localStorage.getItem('websone-token') || '';
+const token = () => localStorage.getItem('dinecore-token') || '';
 
 export default function WaitlistPanel({ notify }: { notify: (msg: string) => void }) {
   const [entries, setEntries] = useState<WaitlistEntry[]>([]);
